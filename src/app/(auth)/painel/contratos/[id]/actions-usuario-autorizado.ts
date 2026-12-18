@@ -135,7 +135,7 @@ export async function salvarResponsabilidadesUsuario(input: {
 
 // ── Troca de titularidade comprovada ────────────────────────────────
 
-export async function confirmarTitularidade(formData: FormData) {
+export async function confirmarTitularidade(formData: FormData): Promise<{ error?: string; ok?: boolean }> {
   const acesso = await exigirAcessoCRM()
   const admin = createAdminClient()
   const moradorId = texto(formData.get('morador_id'), 64)
