@@ -2,6 +2,7 @@ import { Trash2, AlertCircle, User, FileSignature } from 'lucide-react'
 import { createClient } from '@/lib/supabase/server'
 import { exigirAcessoCRM } from '@/lib/crm/acesso'
 import { formatarData } from '@/lib/formatters'
+import { estaEncerrado } from '@/lib/crm/reativacao'
 import { AcoesLixeira } from './_components/acoes-lixeira'
 
 function diasAte(deletedAt: string): number {
@@ -92,7 +93,7 @@ export default async function LixeiraPage() {
                           </span>
                         </td>
                         <td className="px-3 py-2">
-                          <AcoesLixeira id={c.id} tipo="contrato" nome={c.codigo} />
+                          <AcoesLixeira id={c.id} tipo="contrato" nome={c.codigo} encerrado={estaEncerrado(c.status)} />
                         </td>
                       </tr>
                     )

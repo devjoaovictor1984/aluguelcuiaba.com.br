@@ -14,19 +14,22 @@ interface Props {
   id: string
   tipo: 'pessoa' | 'contrato'
   nome: string
+  /** Contrato que já estava encerrado/rescindido quando foi excluído. */
+  encerrado?: boolean
 }
 
-export function AcoesLixeira({ id, tipo, nome }: Props) {
+export function AcoesLixeira({ id, tipo, nome, encerrado }: Props) {
   const router = useRouter()
-  const [acao, setAcao] = useState<'restaurar' | 'excluir' | null>(null)
+  const [acao, setAcao] = useState<'restaurar' | 'reativar' | 'excluir' | null>(null)
   const [isPending, startTransition] = useTransition()
 
-  const restaurar = () => {
-    setAcao('restaurar')
+  const restaurar = (reativar = false) => {
+    if (reativar && !confirm(`Restaurar e reativar "${nome}"? Ele volta como ativo e as parcelas canceladas no encerramento voltam a ser cobradas.`)) return
+    setAcao(reativar ? 'reativar' : 'restaurar')
     startTransition(async () => {
-      const r = tipo === 'pessoa' ? await restaurarPessoa(id) : await restaurarContrato(id)
+      const r = tipo === 'pessoa' ? await restaurarPessoa(id) : await restaurarContrato(id, reativar)
       setAcao(null)
-      if (r.error) { alert(r.error); return }
+      if (r.error) alert(r.error)
       router.refresh()
     })
   }
@@ -44,15 +47,27 @@ export function AcoesLixeira({ id, tipo, nome }: Props) {
 
   return (
     <div className="flex items-center gap-1">
+      {encerrado && (
+        <button
+          type="button"
+          onClick={() => restaurar(true)}
+          disabled={isPending}
+          title="Tira da lixeira e volta o contrato para ativo"
+          className="flex items-center gap-1 text-xs font-semibold text-green-700 hover:bg-green-50 px-2 py-1 rounded-lg disabled:opacity-50"
+        >
+          {acao === 'reativar' ? <Loader2 size={11} className="animate-spin" /> : <RotateCcw size={11} />}
+          Restaurar e reativar
+        </button>
+      )}
       <button
         type="button"
-        onClick={restaurar}
+        onClick={() => restaurar()}
         disabled={isPending}
-        title="Restaurar"
+        title={encerrado ? 'Tira da lixeira e mantém como encerrado' : 'Restaurar'}
         className="flex items-center gap-1 text-xs text-green-700 hover:bg-green-50 px-2 py-1 rounded-lg disabled:opacity-50"
       >
         {acao === 'restaurar' ? <Loader2 size={11} className="animate-spin" /> : <RotateCcw size={11} />}
-        Restaurar
+        {encerrado ? 'Só restaurar' : 'Restaurar'}
       </button>
       <button
         type="button"

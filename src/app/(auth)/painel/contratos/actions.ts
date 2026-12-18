@@ -9,6 +9,7 @@ import {
   type InputCalculoParcelas, type BaseComissao,
 } from '@/lib/crm/calculos'
 import { cancelarParcelasFuturas, reabrirParcelasCanceladas } from '@/lib/crm/encerramento'
+import { camposReativacao, estaEncerrado } from '@/lib/crm/reativacao'
 import { PLANOS } from '@/lib/constants'
 
 export type GarantiaTipo = 'fiador' | 'caucao' | 'seguro_fianca' | 'sem_garantia'
@@ -511,9 +512,24 @@ export interface ContratoEditavel {
   inquilino_mora_no_imovel?: boolean
 }
 
-export async function atualizarContrato(id: string, dados: ContratoEditavel) {
+export async function atualizarContrato(id: string, dados: ContratoEditavel): Promise<{ error?: string; ok?: boolean }> {
   const acesso = await exigirAcessoCRM()
   const supabase = await createClient()
+
+  // Encerrado → ativo pela edição é reativação: mesma regra do botão.
+  if (dados.status === 'ativo' || dados.status === 'inadimplente') {
+    const { data: atual } = await supabase
+      .from('contratos_locacao')
+      .select('status')
+      .eq('id', id)
+      .eq('user_id', acesso.userId)
+      .maybeSingle()
+    if (estaEncerrado(atual?.status)) {
+      const r = await reativar(supabase, acesso.userId, id, dados.status, dados.data_termino)
+      if (r.error) return { error: r.error }
+      dados = { ...dados, data_termino: r.data_termino }
+    }
+  }
 
   const { error } = await supabase
     .from('contratos_locacao')
@@ -574,7 +590,12 @@ export async function excluirContrato(id: string) {
   return { ok: true }
 }
 
-export async function restaurarContrato(id: string) {
+/**
+ * Tira da lixeira. Com `reativarTambem`, contrato que tinha sido encerrado
+ * volta a valer; sem, volta como estava. É escolha e não automático porque
+ * reabrir cobrança de quem saiu de verdade manda aviso ao ex-inquilino.
+ */
+export async function restaurarContrato(id: string, reativarTambem = false) {
   const acesso = await exigirAcessoCRM()
   const supabase = await createClient()
 
@@ -611,6 +632,16 @@ export async function restaurarContrato(id: string) {
     .eq('id', id)
     .eq('user_id', acesso.userId)
   if (error) return { error: error.message }
+
+  if (reativarTambem) {
+    const r = await reativar(supabase, acesso.userId, id)
+    if (r.error) {
+      revalidatePath('/painel/contratos')
+      revalidatePath('/painel/lixeira')
+      return { error: `O contrato saiu da lixeira, mas continua encerrado: ${r.error}` }
+    }
+    revalidarReativacao(id)
+  }
 
   revalidatePath('/painel/contratos')
   revalidatePath('/painel/lixeira')
@@ -1171,6 +1202,90 @@ export async function encerrarContrato(id: string, input: EncerrarContratoInput)
   revalidatePath('/painel/financeiro')
   revalidatePath('/painel/cobrancas')
   return { ok: true, parcelasCanceladas: canceladas }
+}
+
+// ───────────────── Reativação ─────────────────
+
+/**
+ * Volta um contrato encerrado/rescindido ao normal: status, motivo, datas e
+ * parcelas canceladas. O imóvel volta a "alugado" pelo trigger do banco e o
+ * histórico do contrato registra a mudança sozinho.
+ */
+async function reativar(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  id: string,
+  status: 'ativo' | 'inadimplente' = 'ativo',
+  terminoInformado?: string | null,
+): Promise<{ error?: string; data_termino?: string | null; reabertas?: number }> {
+  const { data: c, error: eBusca } = await supabase
+    .from('contratos_locacao')
+    .select('status, imovel_id, data_termino, data_encerramento')
+    .eq('id', id)
+    .eq('user_id', userId)
+    .is('deleted_at', null)
+    .maybeSingle()
+  if (eBusca) return { error: eBusca.message }
+  if (!c) return { error: 'Contrato não encontrado.' }
+  if (!estaEncerrado(c.status)) return { error: 'Este contrato não está encerrado.' }
+
+  // Imóvel já alugado de novo (ou contrato renovado): reativar cobraria
+  // dois contratos pelo mesmo imóvel.
+  const { data: outros, error: eOutros } = await supabase
+    .from('contratos_locacao')
+    .select('codigo')
+    .eq('user_id', userId)
+    .eq('imovel_id', c.imovel_id)
+    .in('status', ['ativo', 'inadimplente'])
+    .is('deleted_at', null)
+    .neq('id', id)
+    .limit(1)
+  if (eOutros) return { error: eOutros.message }
+  if (outros?.length) return { error: `O imóvel já está no contrato ${outros[0].codigo}, que está em vigor.` }
+
+  const { data: distrato, error: eDistrato } = await supabase
+    .from('contratos_distratos')
+    .select('id')
+    .eq('contrato_id', id)
+    .maybeSingle()
+  if (eDistrato) return { error: eDistrato.message }
+  if (distrato) return { error: 'Este contrato tem um distrato registrado. Exclua o distrato antes de reativar.' }
+
+  // Parcelas antes do status: se falhar aqui o contrato segue encerrado e
+  // dá pra tentar de novo, em vez de ficar ativo e sem cobrança.
+  const { reabertas, error: eParcelas } = await reabrirParcelasCanceladas(supabase, id)
+  if (eParcelas) return { error: `Não deu para reabrir as parcelas: ${eParcelas}` }
+
+  const campos = camposReativacao(c, status, terminoInformado)
+  const agora = new Date().toISOString()
+  const { error } = await supabase
+    .from('contratos_locacao')
+    .update({ ...campos, status_data: agora, updated_at: agora })
+    .eq('id', id)
+    .eq('user_id', userId)
+  if (error) {
+    await cancelarParcelasFuturas(
+      supabase, id, c.data_encerramento ?? c.data_termino, `Contrato ${c.status} (reativação não concluída)`,
+    )
+    return { error: error.message }
+  }
+  return { data_termino: campos.data_termino, reabertas }
+}
+
+function revalidarReativacao(id: string) {
+  revalidatePath('/painel/contratos')
+  revalidatePath(`/painel/contratos/${id}`)
+  revalidatePath('/painel/financeiro')
+  revalidatePath('/painel/cobrancas')
+}
+
+export async function reativarContrato(id: string): Promise<{ error?: string; ok?: boolean; reabertas?: number }> {
+  const acesso = await exigirAcessoCRM()
+  const supabase = await createClient()
+  const r = await reativar(supabase, acesso.userId, id)
+  if (r.error) return { error: r.error }
+  revalidarReativacao(id)
+  return { ok: true, reabertas: r.reabertas }
 }
 
 // ───────────────── Renovação ─────────────────

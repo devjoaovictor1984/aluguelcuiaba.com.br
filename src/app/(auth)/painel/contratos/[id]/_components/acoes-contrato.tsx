@@ -2,11 +2,11 @@
 
 import { useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
-import { Repeat, XCircle, X, Loader2, AlertCircle } from 'lucide-react'
+import { Repeat, RotateCcw, XCircle, X, Loader2, AlertCircle } from 'lucide-react'
 import { InputMoeda } from '@/components/inputs/input-mascarado'
 import { parseMoney, formatarBRL } from '@/lib/formatters'
 import {
-  encerrarContrato, renovarContrato,
+  encerrarContrato, reativarContrato, renovarContrato,
   type MotivoEncerramento, type EncerrarContratoInput, type RenovarContratoInput,
 } from '../../actions'
 
@@ -49,7 +49,7 @@ function diaSeguinte(dataIso: string): string {
 export function AcoesContrato(props: Props) {
   const [modal, setModal] = useState<'encerrar' | 'renovar' | null>(null)
 
-  if (props.jaEncerrado) return null
+  if (props.jaEncerrado) return <BotaoReativar contratoId={props.contratoId} contratoCodigo={props.contratoCodigo} />
 
   return (
     <>
@@ -73,6 +73,31 @@ export function AcoesContrato(props: Props) {
       {modal === 'encerrar' && <ModalEncerrar {...props} onFechar={() => setModal(null)} />}
       {modal === 'renovar' && <ModalRenovar {...props} onFechar={() => setModal(null)} />}
     </>
+  )
+}
+
+function BotaoReativar({ contratoId, contratoCodigo }: Pick<Props, 'contratoId' | 'contratoCodigo'>) {
+  const router = useRouter()
+  const [isPending, startTransition] = useTransition()
+
+  const reativar = () => {
+    if (!confirm(`Reativar o contrato ${contratoCodigo}? Ele volta a ficar ativo, as parcelas canceladas no encerramento voltam a ser cobradas e o imóvel volta para "alugado".`)) return
+    startTransition(async () => {
+      const r = await reativarContrato(contratoId)
+      if (r.error) { alert(r.error); return }
+      router.refresh()
+    })
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={reativar}
+      disabled={isPending}
+      className="flex items-center gap-1.5 text-sm text-green-700 hover:text-green-800 border border-green-200 hover:border-green-400 hover:bg-green-50 disabled:opacity-50 px-3 py-1.5 rounded-xl transition-colors"
+    >
+      {isPending ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />} Reativar
+    </button>
   )
 }
 
