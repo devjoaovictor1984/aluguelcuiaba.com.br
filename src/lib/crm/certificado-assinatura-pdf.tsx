@@ -17,6 +17,8 @@ export interface CertificadoSignatario {
   user_agent: string | null
   /** Ainda nao assinou — so aparece na previa, com o bloco vazio. */
   pendente?: boolean
+  /** Por que não há assinatura: recusou ou era facultativa. */
+  texto_pendente?: string
 }
 
 /** User-agent cru é ruído no certificado: vira "Navegador · Sistema". */
@@ -119,7 +121,7 @@ export function CertificadoAssinaturaDocument({ data }: { data: CertificadoData 
             {s.pendente ? (
               <>
                 <Text style={styles.campo}><Text style={styles.label}>E-mail: </Text>{s.email}</Text>
-                <Text style={styles.aguardando}>Aguardando assinatura.</Text>
+                <Text style={styles.aguardando}>{s.texto_pendente ?? 'Aguardando assinatura.'}</Text>
               </>
             ) : (
               <>

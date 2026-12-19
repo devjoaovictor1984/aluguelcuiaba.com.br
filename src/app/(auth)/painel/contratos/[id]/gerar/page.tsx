@@ -17,6 +17,7 @@ import {
   CHAVES_DOCUMENTO, TABELA_OBSERVACAO_PADRAO, TERMO_TITULO_PADRAO, TERMO_DEVOLUCAO_PADRAO, declaracaoInventarioPadrao,
 } from '@/lib/contratos/documento-textos'
 import { rotuloUsuarioAutorizado } from '@/lib/contratos/usuario-autorizado'
+import { nomeDeQuemAssina, papelAssinatura, type Participacao, type TipoPessoaInterveniente } from '@/lib/contratos/intervenientes'
 
 export const dynamic = 'force-dynamic'
 
@@ -234,6 +235,23 @@ async function renderizarEditor(contratoId: string) {
   const sugestoesMoradores = moradoresQueAssinam<{ nome: string; email: string | null }>(moradoresAss, { finalidade: (contrato.finalidade ?? 'residencial') as 'residencial' | 'comercial' | 'misto' })
     .map(m => ({ nome: m.pessoa.nome, email: m.pessoa.email ?? '', papel: m.rotulo }))
 
+  // Intervenientes anuentes: mesmo bloco do PDF, antes das testemunhas.
+  const { data: intervenientesAss } = await supabase
+    .from('contrato_intervenientes')
+    .select('id, nome, email, tipo_pessoa, representante_nome, participacao, participacao_descricao, assinatura_obrigatoria')
+    .eq('contrato_id', contratoId)
+    .is('removido_em', null)
+    .order('ordem', { ascending: true })
+  const sugestoesIntervenientes = (intervenientesAss ?? []).map(i => {
+    const tipado = {
+      ...i, tipo_pessoa: i.tipo_pessoa as TipoPessoaInterveniente, participacao: i.participacao as Participacao,
+    }
+    return {
+      nome: nomeDeQuemAssina(tipado), email: i.email ?? '', papel: papelAssinatura(tipado),
+      interveniente_id: i.id as string, obrigatorio: i.assinatura_obrigatoria as boolean,
+    }
+  })
+
   const { data: { user } } = await supabase.auth.getUser()
   const { data: perfilAss } = await supabase
     .from('perfis')
@@ -255,9 +273,10 @@ async function renderizarEditor(contratoId: string) {
       : (propEmail?.nome ? { nome: propEmail.nome, email: propEmail.email ?? '', papel: 'Locador(a)' } : null),
     // Moradores entram antes das testemunhas, na mesma ordem do PDF.
     ...sugestoesMoradores,
+    ...sugestoesIntervenientes,
     ...((testPessoasAss ?? []) as Array<{ nome: string; email: string | null }>)
       .map(t => ({ nome: t.nome, email: t.email ?? '', papel: 'Testemunha' })),
-  ].filter((s): s is { nome: string; email: string; papel: string } => !!s)
+  ].filter((s): s is { nome: string; email: string; papel: string; interveniente_id?: string; obrigatorio?: boolean } => !!s)
 
   // Detecta dados do imóvel faltando pra contrato robusto
   const dadosImovelFaltando: string[] = []

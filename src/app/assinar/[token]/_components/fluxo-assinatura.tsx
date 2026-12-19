@@ -1,10 +1,10 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
 import { Loader2, Check, AlertCircle, Mail, ShieldCheck, PenLine, UserCheck } from 'lucide-react'
 import { CapturaSelfie } from '@/components/captura-selfie'
 import { SignaturePad } from './signature-pad'
-import { solicitarOtp, confirmarAssinatura, salvarContatoSignatario } from '../actions'
+import { solicitarOtp, confirmarAssinatura, salvarContatoSignatario, registrarVisualizacao, recusarAssinatura } from '../actions'
 
 interface Props {
   token: string
@@ -13,6 +13,8 @@ interface Props {
   papel: string | null
   titulo: string
   jaAssinado: boolean
+  /** Interveniente anuente pode recusar; as outras partes, não. */
+  podeRecusar?: boolean
   exigirOtp: boolean
   emailInicial: string
   celularInicial: string
@@ -33,7 +35,7 @@ function fmtCelular(v: string): string {
   return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`
 }
 
-export function FluxoAssinatura({ token, pdfUrl, nome, papel, titulo, jaAssinado, exigirOtp, emailInicial, celularInicial, documento = 'contrato' }: Props) {
+export function FluxoAssinatura({ token, pdfUrl, nome, papel, titulo, jaAssinado, exigirOtp, emailInicial, celularInicial, documento = 'contrato', podeRecusar = false }: Props) {
   const [email, setEmail] = useState(emailInicial)
   const [celular, setCelular] = useState(fmtCelular(celularInicial))
   const [contatoOk, setContatoOk] = useState(false)
@@ -47,6 +49,22 @@ export function FluxoAssinatura({ token, pdfUrl, nome, papel, titulo, jaAssinado
   const [erro, setErro] = useState('')
   const [concluido, setConcluido] = useState(jaAssinado)
   const [isPending, startTransition] = useTransition()
+  const [recusando, setRecusando] = useState(false)
+  const [motivo, setMotivo] = useState('')
+  const [recusado, setRecusado] = useState(false)
+
+  useEffect(() => {
+    if (!jaAssinado) registrarVisualizacao(token).catch(() => {})
+  }, [token, jaAssinado])
+
+  const recusar = () => {
+    setErro('')
+    startTransition(async () => {
+      const r = await recusarAssinatura(token, motivo)
+      if (r.error) { setErro(r.error); return }
+      setRecusado(true)
+    })
+  }
 
   const confirmarContato = () => {
     setErro('')
@@ -96,6 +114,15 @@ export function FluxoAssinatura({ token, pdfUrl, nome, papel, titulo, jaAssinado
       if (r.error) { setErro(r.error); return }
       setConcluido(true)
     })
+  }
+
+  if (recusado) {
+    return (
+      <div className="text-center py-10">
+        <h2 className="text-xl font-bold text-gray-900 mb-1">Recusa registrada</h2>
+        <p className="text-sm text-gray-500">Quem enviou o {documento} já consegue ver a sua resposta.</p>
+      </div>
+    )
   }
 
   if (concluido) {
@@ -220,6 +247,22 @@ export function FluxoAssinatura({ token, pdfUrl, nome, papel, titulo, jaAssinado
         {isPending ? <Loader2 size={18} className="animate-spin" /> : <PenLine size={18} />}
         Assinar {documento}
       </button>
+
+      {podeRecusar && (recusando ? (
+        <section className="bg-white rounded-2xl border border-rose-100 p-4 space-y-2">
+          <label htmlFor="motivo-recusa" className="text-sm font-semibold text-gray-900 block">Por que você não vai assinar? (opcional)</label>
+          <textarea id="motivo-recusa" value={motivo} onChange={e => setMotivo(e.target.value)} rows={2} maxLength={500}
+            className="w-full px-3 py-2 rounded-lg border border-gray-200 text-sm focus:outline-none focus:ring-2 focus:ring-rose-400" />
+          <div className="flex gap-2 justify-end">
+            <button type="button" onClick={() => setRecusando(false)} disabled={isPending} className="text-sm text-gray-500 px-4 py-2 rounded-lg hover:bg-gray-100">Voltar</button>
+            <button type="button" onClick={recusar} disabled={isPending} className="bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-sm font-semibold px-4 py-2 rounded-lg">Confirmar recusa</button>
+          </div>
+        </section>
+      ) : (
+        <button type="button" onClick={() => setRecusando(true)} className="w-full text-center text-xs text-gray-500 hover:text-rose-700 underline py-1">
+          Não concordo e quero recusar
+        </button>
+      ))}
     </div>
   )
 }

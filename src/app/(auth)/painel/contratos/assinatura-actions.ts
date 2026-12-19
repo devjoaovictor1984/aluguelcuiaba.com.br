@@ -7,6 +7,8 @@ import { exigirAcessoCRM } from '@/lib/crm/acesso'
 import { enviarEmail } from '@/lib/email/sender'
 import { processoUnico, nomeDocumento, type TipoAssinatura } from '@/lib/crm/assinatura-tipos'
 import { situacaoAssinaturaDocumento } from '@/lib/crm/assinatura-lock'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { fotografarIntervenientes, situacaoDocumento } from '@/lib/contratos/intervenientes-dados'
 
 function gerarToken(): string {
   return randomBytes(24).toString('base64url')
@@ -68,10 +70,19 @@ async function pendenciasDoContrato(
   }
 }
 
+async function marcarConviteEnviado(admin: ReturnType<typeof createAdminClient>, signatarioId: string) {
+  await admin.from('contrato_assinatura_signatarios')
+    .update({ convite_enviado_em: new Date().toISOString() }).eq('id', signatarioId)
+}
+
 export interface SignatarioInput {
   nome: string
   email: string
   papel?: string | null
+  /** Interveniente anuente do contrato de locação (v110). */
+  interveniente_id?: string | null
+  /** false = o processo conclui sem esta assinatura. Só vale para interveniente. */
+  obrigatorio?: boolean
 }
 
 export interface CriarProcessoInput {
@@ -127,6 +138,36 @@ export async function criarProcessoAssinatura(input: CriarProcessoInput) {
   // na cláusula de garantia agora é o nº da contratação, que sai na hora,
   // e o próprio contrato avisa que a apólice será enviada por e-mail.
 
+  // Intervenientes: só os deste contrato, com a obrigatoriedade gravada no
+  // cadastro (a que vem da tela não é levada em conta).
+  const admin = createAdminClient()
+  const obrigatorioPorId = new Map<string, boolean>()
+  let contratoLocacaoId: string | null = null
+  let antes: Awaited<ReturnType<typeof situacaoDocumento>> | null = null
+  if (input.tipo_contrato === 'locacao') {
+    const { data: ger } = await supabase
+      .from('contrato_geracoes').select('contrato_id')
+      .eq('id', input.contrato_id).eq('user_id', acesso.userId).maybeSingle()
+    if (!ger) return { error: 'Contrato não encontrado.' }
+    contratoLocacaoId = ger.contrato_id as string
+    antes = await situacaoDocumento(admin, contratoLocacaoId)
+    const { data: ints } = await supabase
+      .from('contrato_intervenientes').select('id, nome, assinatura_obrigatoria')
+      .eq('contrato_id', contratoLocacaoId).is('removido_em', null)
+    for (const i of ints ?? []) obrigatorioPorId.set(i.id, i.assinatura_obrigatoria)
+    const naLista = new Set(signatarios.map(s => s.interveniente_id).filter(Boolean))
+    const faltam = (ints ?? []).filter(i => i.assinatura_obrigatoria && !naLista.has(i.id))
+    if (faltam.length > 0) {
+      return { error: `${faltam.map(f => f.nome).join(', ')} tem assinatura obrigatória e não está na lista. Inclua com e-mail, ou marque a assinatura como facultativa em "Intervenientes anuentes".` }
+    }
+  }
+  if (signatarios.some(s => s.interveniente_id && !obrigatorioPorId.has(s.interveniente_id))) {
+    return { error: 'Interveniente não encontrado neste contrato. Atualize a página.' }
+  }
+  if (signatarios.every(s => s.interveniente_id && !obrigatorioPorId.get(s.interveniente_id))) {
+    return { error: 'Inclua ao menos uma assinatura obrigatória.' }
+  }
+
   const { data: proc, error } = await supabase
     .from('contrato_assinaturas')
     .insert({
@@ -148,15 +189,27 @@ export async function criarProcessoAssinatura(input: CriarProcessoInput) {
     papel: s.papel?.trim() || null,
     token: gerarToken(),
     ordem: i,
+    interveniente_id: s.interveniente_id || null,
+    obrigatorio: s.interveniente_id ? obrigatorioPorId.get(s.interveniente_id) !== false : true,
   }))
 
   const { data: inseridos, error: errS } = await supabase
     .from('contrato_assinatura_signatarios')
     .insert(rows)
-    .select('nome, email, papel, token')
+    .select('id, nome, email, papel, token')
   if (errS) {
     await supabase.from('contrato_assinaturas').delete().eq('id', proc.id)
     return { error: errS.message }
+  }
+
+  // Foto dos intervenientes antes de qualquer convite: mudar o cadastro
+  // depois não altera o que as partes leem.
+  if (contratoLocacaoId && antes) {
+    const erroFoto = await fotografarIntervenientes(admin, input.contrato_id, contratoLocacaoId, antes)
+    if (erroFoto) {
+      await supabase.from('contrato_assinaturas').delete().eq('id', proc.id)
+      return { error: erroFoto }
+    }
   }
 
   // Nome do emitente pro e-mail
@@ -166,12 +219,13 @@ export async function criarProcessoAssinatura(input: CriarProcessoInput) {
   const base = await baseUrl()
   for (const s of inseridos ?? []) {
     const url = `${base}/assinar/${s.token}`
-    await enviarEmail({
+    const envio = await enviarEmail({
       to: s.email,
       subject: `Assinatura — ${input.titulo}`,
       html: emailConvite(s.nome, s.papel, input.titulo, url, emitente, exigirOtp, nomeDocumento(input.tipo_contrato)),
       canal: 'assinatura_convite',
     })
+    if (!envio.error) await marcarConviteEnviado(admin, s.id)
   }
 
   return { ok: true, id: proc.id }
@@ -194,6 +248,7 @@ export async function atualizarEmailSignatario(signatarioId: string, email: stri
   const a = (Array.isArray(s?.assinatura) ? s?.assinatura[0] : s?.assinatura) as { user_id: string; titulo: string | null; status: string; tipo_contrato: TipoAssinatura } | undefined
   if (!s || a?.user_id !== acesso.userId) return { error: 'Signatário não encontrado.' }
   if (s.status === 'assinado') return { error: 'Este signatário já assinou.' }
+  if (s.status === 'recusado') return { error: 'Este signatário recusou. Cancele o envio e crie outro.' }
   if (a?.status === 'cancelado') return { error: 'Processo cancelado.' }
 
   const { error } = await supabase
@@ -206,12 +261,13 @@ export async function atualizarEmailSignatario(signatarioId: string, email: stri
     const { data: perfil } = await supabase.from('perfis').select('razao_social, nome').eq('id', acesso.userId).maybeSingle()
     const emitente = perfil?.razao_social || perfil?.nome || 'AluguelCuiabá'
     const url = `${await baseUrl()}/assinar/${s.token}`
-    await enviarEmail({
+    const envio = await enviarEmail({
       to: emailLimpo,
       subject: `Assinatura — ${a?.titulo ?? 'Contrato'}`,
       html: emailConvite(s.nome, s.papel, a?.titulo ?? 'Contrato', url, emitente, true, nomeDocumento(a?.tipo_contrato ?? 'locacao')),
       canal: 'assinatura_convite',
     })
+    if (!envio.error) await marcarConviteEnviado(createAdminClient(), s.id)
   }
   return { ok: true }
 }
@@ -223,12 +279,13 @@ export async function reenviarConviteSignatario(signatarioId: string) {
 
   const { data: s } = await supabase
     .from('contrato_assinatura_signatarios')
-    .select('nome, email, papel, token, status, assinatura:contrato_assinaturas!inner(user_id, titulo, status, tipo_contrato)')
+    .select('id, nome, email, papel, token, status, assinatura:contrato_assinaturas!inner(user_id, titulo, status, tipo_contrato)')
     .eq('id', signatarioId)
     .maybeSingle()
   const a = (Array.isArray(s?.assinatura) ? s?.assinatura[0] : s?.assinatura) as { user_id: string; titulo: string | null; status: string; tipo_contrato: TipoAssinatura } | undefined
   if (!s || a?.user_id !== acesso.userId) return { error: 'Signatário não encontrado.' }
   if (s.status === 'assinado') return { error: 'Este signatário já assinou.' }
+  if (s.status === 'recusado') return { error: 'Este signatário recusou. Cancele o envio e crie outro.' }
   if (a?.status === 'cancelado') return { error: 'Processo cancelado.' }
 
   const { data: perfil } = await supabase.from('perfis').select('razao_social, nome').eq('id', acesso.userId).maybeSingle()
@@ -241,6 +298,7 @@ export async function reenviarConviteSignatario(signatarioId: string) {
     canal: 'assinatura_convite',
   })
   if (r.error) return { error: `Falha ao enviar: ${r.error}` }
+  await marcarConviteEnviado(createAdminClient(), s.id)
   return { ok: true }
 }
 

@@ -28,7 +28,10 @@ import {
   atualizarSeguroFianca,
   personalizarClausulaAutomatica, restaurarClausulaAutomatica,
 } from '../actions'
-import { corpoVazio, ORIGENS_AUTOMATICAS, ehOrigemAutomatica, CHAVES_DOCUMENTO, OPCOES_QUEM_RECEBE } from '@/lib/contratos/documento-textos'
+import {
+  corpoVazio, ORIGENS_AUTOMATICAS, ehOrigemAutomatica, CHAVES_DOCUMENTO, OPCOES_QUEM_RECEBE,
+  automaticasVigentes, clausulaPropriaDeParceria, ehDoFim, indiceDoFim,
+} from '@/lib/contratos/documento-textos'
 import { LABELS_DOC } from '@/lib/crm/tipos-documento'
 import { CapaOverridesEditor } from '@/components/capa-overrides-editor'
 import type { TipoClausula } from '@/lib/contratos/placeholders'
@@ -484,7 +487,19 @@ export function EditorContrato({ contratoId, codigo, travado = false, garantiaTi
 
   // Automáticas: a personalizada vira cláusula do snapshot com `origem`; as
   // demais aparecem só para consulta, na posição em que saem no PDF.
-  const automaticasAtivas = automaticas.filter(a => !clausulas.some(c => c.origem === a.origem))
+  const vigentes = automaticasVigentes(clausulas, automaticas)
+  const automaticasAtivas = vigentes.filter(a => !ehDoFim(a.origem))
+  // A da parceria sai antes do foro (ou no fim, sem cláusula de foro).
+  const automaticasDoFim = vigentes.filter(a => ehDoFim(a.origem))
+  const idxFim = indiceDoFim(clausulas)
+  // Cláusula de parceria escrita à mão segura a automática: quem decide é o operador.
+  const parceriaPropria = automaticas.some(a => a.origem === 'parceria_intermediacao') && !clausulas.some(c => c.origem === 'parceria_intermediacao')
+    ? clausulaPropriaDeParceria(clausulas) : null
+  const trocarPelaAutomatica = () => {
+    if (!parceriaPropria) return
+    if (!confirm(`Remover "${parceriaPropria.titulo}" deste contrato e usar a cláusula automática da parceria?`)) return
+    onRemover(parceriaPropria.id)
+  }
   const idxPartesEditor = clausulas.findIndex(c => /das partes/i.test(c.titulo))
   const onPersonalizarAutomatica = (origem: string) => {
     if (travado) return
@@ -510,9 +525,11 @@ export function EditorContrato({ contratoId, codigo, travado = false, garantiaTi
     const mapa = new Map<string, number>()
     let n = 0
     clausulas.forEach((c, i) => {
+      if (i === idxFim) automaticasDoFim.forEach(a => mapa.set(`auto:${a.origem}`, ++n))
       if (!corpoVazio(c.corpo)) mapa.set(c.id, ++n)
       if (i === idxPartesEditor) automaticasAtivas.forEach(a => mapa.set(`auto:${a.origem}`, ++n))
     })
+    if (idxFim >= clausulas.length) automaticasDoFim.forEach(a => mapa.set(`auto:${a.origem}`, ++n))
     if (idxPartesEditor < 0) automaticasAtivas.forEach(a => mapa.set(`auto:${a.origem}`, ++n))
     return mapa
   })()
@@ -1206,6 +1223,19 @@ export function EditorContrato({ contratoId, codigo, travado = false, garantiaTi
           </div>
         )}
 
+        {parceriaPropria && !travado && (
+          <div className="flex items-start gap-2 bg-sky-50 text-sky-900 text-xs rounded-xl px-4 py-3">
+            <AlertCircle size={14} className="mt-0.5 shrink-0" />
+            <span className="flex-1">
+              Este contrato já tem a cláusula &ldquo;{parceriaPropria.titulo}&rdquo;, e ela foi mantida. A versão automática da
+              parceria, com os percentuais e valores dos intervenientes, só entra se você trocar.
+            </span>
+            <button type="button" onClick={trocarPelaAutomatica} disabled={isPending} className="font-semibold underline whitespace-nowrap disabled:opacity-50">
+              Usar a automática
+            </button>
+          </div>
+        )}
+
         <DndContext
           sensors={sensors}
           collisionDetection={closestCenter}
@@ -1218,6 +1248,16 @@ export function EditorContrato({ contratoId, codigo, travado = false, garantiaTi
             <div className="space-y-2">
               {clausulasSelecionadas.map((c, idx) => (
                 <div key={c.id} className="space-y-2">
+                  {idx === idxFim && automaticasDoFim.map(a => (
+                    <ClausulaAutomaticaCard
+                      key={a.origem}
+                      numero={numeroPdf.get(`auto:${a.origem}`) ?? 0}
+                      clausula={a}
+                      isPending={isPending}
+                      travado={travado}
+                      onPersonalizar={() => onPersonalizarAutomatica(a.origem)}
+                    />
+                  ))}
                   <ClausulaCardEditor
                     numero={numeroPdf.get(c.id) ?? null}
                     clausula={c}
@@ -1241,7 +1281,7 @@ export function EditorContrato({ contratoId, codigo, travado = false, garantiaTi
                   ))}
                 </div>
               ))}
-              {idxPartesEditor < 0 && automaticasAtivas.map(a => (
+              {[...(idxFim >= clausulasSelecionadas.length ? automaticasDoFim : []), ...(idxPartesEditor < 0 ? automaticasAtivas : [])].map(a => (
                 <ClausulaAutomaticaCard
                   key={a.origem}
                   numero={numeroPdf.get(`auto:${a.origem}`) ?? 0}

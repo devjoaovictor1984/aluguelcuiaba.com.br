@@ -16,6 +16,9 @@ import { parseMoney, parsePercentual, formatarBRL } from '@/lib/formatters'
 import { somarMeses } from '@/lib/contratos/reajuste'
 import type { ImovelLite, PessoaLite, WizardState } from './wizard-types'
 import { ESTADO_INICIAL, ETAPAS_LABELS } from './wizard-types'
+import { IntervenientesWizard, INTERVENIENTES_VAZIO, semDadosSensiveis, type IntervenientesRascunho } from './intervenientes-wizard'
+import { salvarIntervenientesDoNovoContrato } from '../../[id]/actions-intervenientes'
+import { comissaoSugerida, normalizarInterveniente, partilhar, validarInterveniente } from '@/lib/contratos/intervenientes'
 
 /** Cotação de fiança já aprovada, pronta pra vincular ao contrato. */
 export interface CotacaoFianca {
@@ -59,6 +62,7 @@ interface RascunhoWizard {
   etapa: number
   cotacaoVinculada: string | null
   primeiroAluguelManual: boolean
+  intervenientes?: IntervenientesRascunho
 }
 
 const CHAVE_RASCUNHO = 'wizard-contrato'
@@ -99,6 +103,10 @@ export function WizardContrato({ imoveis, pessoas, templateDefaults, cotacoesFia
     [cotacoesFianca, s.inquilino_id],
   )
 
+  const [intervenientes, setIntervenientes] = useState<IntervenientesRascunho>(INTERVENIENTES_VAZIO)
+  // Contrato criado, mas os intervenientes falharam: não criar de novo.
+  const [contratoCriadoId, setContratoCriadoId] = useState<string | null>(null)
+
   const [erro, setErro] = useState('')
   const [isPending, startTransition] = useTransition()
 
@@ -125,12 +133,12 @@ export function WizardContrato({ imoveis, pessoas, templateDefaults, cotacoesFia
   )
   // "Sujo" = tem algo que valha a pena guardar. Sem isto, abrir e fechar a
   // tela deixaria um rascunho vazio pra sempre oferecendo retomada.
-  const sujo = etapa > 1 || JSON.stringify(s) !== JSON.stringify(estadoInicial)
+  const sujo = !contratoCriadoId && (etapa > 1 || JSON.stringify(s) !== JSON.stringify(estadoInicial))
 
   useEffect(() => {
     if (!carregado || !sujo) return
-    salvarRascunho({ s, etapa, cotacaoVinculada, primeiroAluguelManual })
-  }, [carregado, sujo, s, etapa, cotacaoVinculada, primeiroAluguelManual, salvarRascunho])
+    salvarRascunho({ s, etapa, cotacaoVinculada, primeiroAluguelManual, intervenientes: semDadosSensiveis(intervenientes) })
+  }, [carregado, sujo, s, etapa, cotacaoVinculada, primeiroAluguelManual, intervenientes, salvarRascunho])
 
   // Fechar a aba ou dar F5 não passa pelo debounce — o navegador pergunta.
   useEffect(() => {
@@ -146,6 +154,7 @@ export function WizardContrato({ imoveis, pessoas, templateDefaults, cotacoesFia
     setEtapa(rascunho.dados.etapa)
     setCotacaoVinculada(rascunho.dados.cotacaoVinculada)
     setPrimeiroAluguelManual(rascunho.dados.primeiroAluguelManual)
+    setIntervenientes(rascunho.dados.intervenientes ?? INTERVENIENTES_VAZIO)
     setAvisoAberto(false)
   }
 
@@ -247,6 +256,21 @@ export function WizardContrato({ imoveis, pessoas, templateDefaults, cotacoesFia
 
   const resumo = useMemo(() => resumirParcelas(previewParcelas), [previewParcelas])
 
+  const comissaoIntermediacao = comissaoSugerida({
+    valor_aluguel: parseNumero(s.valor_aluguel),
+    taxa_admin_tipo: s.taxa_admin_tipo,
+    taxa_admin_valor: s.taxa_admin_tipo === 'percentual' ? parsePercentual(s.taxa_admin_valor) : parseMoney(s.taxa_admin_valor),
+    primeira_parcela_cheia: s.primeira_parcela_cheia,
+  })
+  const erroIntervenientes = (): string | null => {
+    for (const i of intervenientes.lista) {
+      const e = validarInterveniente(normalizarInterveniente(i))
+      if (e) return `${i.nome || 'Interveniente'}: ${e}`
+    }
+    const p = partilhar(0, intervenientes.lista.map(i => ({ id: i.chave, percentual: i.comissao_percentual })))
+    return p.erro
+  }
+
   // Quebra de uma parcela típica — mostra na hora pra onde vai cada parte do
   // boleto. Usa os valores reais já digitados, não um exemplo fixo.
   const previaComissao = useMemo(() => {
@@ -307,6 +331,8 @@ export function WizardContrato({ imoveis, pessoas, templateDefaults, cotacoesFia
           return 'A primeira parcela a cobrar aqui cai depois do fim do contrato. Confira o início, a duração e o mês escolhido.'
         }
       }
+      const e = erroIntervenientes()
+      if (e) return e
     }
     return null
   }
@@ -319,8 +345,32 @@ export function WizardContrato({ imoveis, pessoas, templateDefaults, cotacoesFia
   }
   const voltar = () => { setErro(''); setEtapa(et => Math.max(et - 1, 1)) }
 
+  const gravarIntervenientes = async (contratoId: string): Promise<boolean> => {
+    if (intervenientes.lista.length === 0) return true
+    const r = await salvarIntervenientesDoNovoContrato(
+      contratoId,
+      intervenientes.lista.map(i => normalizarInterveniente(i)),
+      intervenientes.comissao.trim() ? parseMoney(intervenientes.comissao) : null,
+      intervenientes.mostrarPix,
+    )
+    if (!r.error) return true
+    setContratoCriadoId(contratoId)
+    setErro(`O contrato foi criado, mas os intervenientes não foram salvos: ${r.error}`)
+    return false
+  }
+
   const salvar = () => {
     setErro('')
+    const eInt = erroIntervenientes()
+    if (eInt) { setErro(eInt); return }
+    if (contratoCriadoId) {
+      startTransition(async () => {
+        if (!(await gravarIntervenientes(contratoCriadoId))) return
+        router.push(`/painel/contratos/${contratoCriadoId}`)
+        router.refresh()
+      })
+      return
+    }
     const payload: ContratoInput = {
       imovel_id: s.imovel_id,
       inquilino_id: s.inquilino_id,
@@ -385,6 +435,7 @@ export function WizardContrato({ imoveis, pessoas, templateDefaults, cotacoesFia
 
       // Contrato criado: o rascunho cumpriu o papel e sai do caminho.
       descartar()
+      if (r.id && !(await gravarIntervenientes(r.id))) return
       router.push(`/painel/contratos/${r.id}`)
       router.refresh()
     })
@@ -1120,6 +1171,10 @@ export function WizardContrato({ imoveis, pessoas, templateDefaults, cotacoesFia
         </section>
       )}
 
+      {etapa === 5 && (
+        <IntervenientesWizard valor={intervenientes} onChange={setIntervenientes} pessoas={pessoas} sugerida={comissaoIntermediacao} />
+      )}
+
       {/* Etapa 6 — Revisão */}
       {etapa === 6 && (
         <section className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 space-y-5">
@@ -1181,6 +1236,13 @@ export function WizardContrato({ imoveis, pessoas, templateDefaults, cotacoesFia
             </div>
           </div>
 
+          {intervenientes.lista.length > 0 && (
+            <div className="bg-gray-50 rounded-xl p-3 text-sm">
+              <p className="text-xs text-gray-400 mb-1">Intervenientes anuentes</p>
+              <p className="font-semibold text-gray-900">{intervenientes.lista.map(i => i.nome).join(', ')}</p>
+            </div>
+          )}
+
           {/* Resumo financeiro */}
           <div className="bg-violet-50 border border-violet-100 rounded-2xl p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
             <div>
@@ -1238,7 +1300,10 @@ export function WizardContrato({ imoveis, pessoas, templateDefaults, cotacoesFia
       {erro && (
         <div className="flex items-center gap-2 bg-red-50 text-red-700 text-sm rounded-xl px-4 py-3">
           <AlertCircle size={16} />
-          {erro}
+          <span>
+            {erro}{' '}
+            {contratoCriadoId && <Link href={`/painel/contratos/${contratoCriadoId}`} className="underline font-semibold">Abrir o contrato</Link>}
+          </span>
         </div>
       )}
 
@@ -1247,7 +1312,7 @@ export function WizardContrato({ imoveis, pessoas, templateDefaults, cotacoesFia
         <button
           type="button"
           onClick={voltar}
-          disabled={etapa === 1 || isPending}
+          disabled={etapa === 1 || isPending || (!!contratoCriadoId && etapa <= 5)}
           className="flex items-center gap-1.5 text-sm text-gray-500 hover:text-gray-700 hover:bg-gray-100 px-4 py-2.5 rounded-xl transition-colors disabled:opacity-30"
         >
           <ArrowLeft size={14} /> Voltar
@@ -1269,7 +1334,7 @@ export function WizardContrato({ imoveis, pessoas, templateDefaults, cotacoesFia
             className="flex items-center gap-2 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition-colors"
           >
             {isPending ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
-            Criar contrato + gerar parcelas
+            {contratoCriadoId ? 'Salvar intervenientes' : 'Criar contrato + gerar parcelas'}
           </button>
         )}
       </div>

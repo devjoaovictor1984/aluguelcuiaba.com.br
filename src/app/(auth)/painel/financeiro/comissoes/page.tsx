@@ -8,6 +8,8 @@ import { FiltroMesAno, type ModoPeriodo } from '../_components/filtro-mes-ano'
 import { BotaoImprimir } from './_components/botao-imprimir'
 import { BotaoNfProprietario } from './_components/botao-nf'
 import { ComissaoSeguros, type ComissaoSeguroView } from './_components/comissao-seguros'
+import { RepassesParceirosResumo, type RepasseParceiroView } from './_components/repasses-parceiros-resumo'
+import { carregarRepasses } from '@/lib/contratos/intervenientes-repasses'
 import { CampoCopia } from '@/components/campo-copia'
 
 interface ParcelaRow {
@@ -173,6 +175,20 @@ export default async function ComissoesPage({ searchParams }: Props) {
   ])
 
   const contratos = (contratosRaw ?? []) as ContratoRow[]
+
+  // Parte dos parceiros na comissão de intermediação (v110).
+  const { data: comParceiro } = await supabase
+    .from('contrato_intervenientes').select('contrato_id')
+    .eq('user_id', acesso.userId).eq('participa_comissao', true).is('removido_em', null)
+  const idsParceria = new Set((comParceiro ?? []).map(p => p.contrato_id))
+  const repassesParceiros: RepasseParceiroView[] = (await Promise.all(
+    contratos.filter(c => idsParceria.has(c.id)).map(async c => {
+      const r = await carregarRepasses(supabase, c.id)
+      return (r?.calculo.itens ?? []).map(i => ({
+        ...i, nome: r!.nomes[i.id], prazo: r!.prazos[i.id], contratoId: c.id, contratoCodigo: c.codigo,
+      }))
+    }),
+  )).flat().sort((a, b) => b.disponivelCentavos - a.disponivelCentavos)
   const parcelas = (parcelasRaw ?? []) as ParcelaRow[]
 
   const contratoPorId: Record<string, ContratoRow> = {}
@@ -335,6 +351,7 @@ export default async function ComissoesPage({ searchParams }: Props) {
 
       {/* Seguros: mesma tela, número separado — ver o componente. */}
       <div className="print:hidden">
+        <RepassesParceirosResumo linhas={repassesParceiros} />
         <ComissaoSeguros linhas={comissoesSeguro} rotuloPeriodo={rotuloPeriodo} />
       </div>
 

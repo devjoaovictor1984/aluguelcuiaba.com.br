@@ -18,7 +18,7 @@ import { AlertTriangle, X, Send, Loader2, Mail, ShieldCheck } from 'lucide-react
  * corretor pode conferir — o texto das cláusulas.
  */
 
-interface Signatario { nome: string; email: string; papel: string }
+interface Signatario { nome: string; email: string; papel: string; obrigatorio?: boolean }
 
 export function ConfirmarEnvioAssinatura({ signatarios, exigirOtp, documento = 'contrato', enviando, onConfirmar, onCancelar }: {
   signatarios: Signatario[]
@@ -57,6 +57,9 @@ export function ConfirmarEnvioAssinatura({ signatarios, exigirOtp, documento = '
                   {s.nome}
                   {s.papel && <span className="font-normal text-gray-500"> · {s.papel}</span>}
                 </p>
+                {s.obrigatorio === false && (
+                  <p className="text-[11px] text-amber-800">Assinatura facultativa: o {nomeCurto} fecha sem ela, e depois disso ele não assina mais.</p>
+                )}
                 <p className="text-[11px] text-gray-600 flex items-center gap-1 mt-0.5">
                   <Mail size={10} className="text-gray-400" /> {s.email}
                 </p>

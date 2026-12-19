@@ -7,6 +7,9 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { clausulaUsuarioAutorizado, clausulaTitularidade, type ContextoClausula } from './usuario-autorizado-clausulas'
 import type { OrigemAutomatica } from './documento-textos'
 import type { Finalidade } from './usuario-autorizado'
+import type { DocumentoIntervenientes } from './intervenientes'
+import { clausulaParceria, clausulaQualificacao } from './intervenientes-clausulas'
+import { documentoVigente } from './intervenientes-dados'
 
 export interface ClausulaAutomatica { origem: OrigemAutomatica; titulo: string; corpo: string }
 
@@ -39,11 +42,21 @@ export function clausulasAutomaticas(
   return out
 }
 
+/** Qualificação dos intervenientes e partilha da comissão. Sem interveniente, lista vazia. */
+export function clausulasIntervenientes(doc: DocumentoIntervenientes | null, administradora: string | null): ClausulaAutomatica[] {
+  const out: ClausulaAutomatica[] = []
+  const q = clausulaQualificacao(doc)
+  if (q) out.push({ origem: 'intervenientes', ...q })
+  const p = clausulaParceria(doc, administradora)
+  if (p) out.push({ origem: 'parceria_intermediacao', ...p })
+  return out
+}
+
 /** Carrega o necessário e monta as automáticas de um contrato (editor e actions). */
 export async function carregarClausulasAutomaticas(sb: SupabaseClient, contratoId: string): Promise<ClausulaAutomatica[]> {
-  const [{ data: contrato }, { data: vinculos }] = await Promise.all([
+  const [{ data: contrato }, { data: vinculos }, intervenientes] = await Promise.all([
     sb.from('contratos_locacao')
-      .select('finalidade, taxa_admin_valor, prazo_titularidade_dias_uteis, inquilino:pessoas!inquilino_id(nome), imovel:imoveis(uc_energia, matricula_agua, uc_gas)')
+      .select('user_id, finalidade, taxa_admin_valor, prazo_titularidade_dias_uteis, inquilino:pessoas!inquilino_id(nome), imovel:imoveis(uc_energia, matricula_agua, uc_gas)')
       .eq('id', contratoId)
       .maybeSingle(),
     sb.from('contratos_moradores')
@@ -56,15 +69,20 @@ export async function carregarClausulasAutomaticas(sb: SupabaseClient, contratoI
         )
       `)
       .eq('contrato_id', contratoId),
+    documentoVigente(sb, contratoId),
   ])
   if (!contrato) return []
+  const { data: perfil } = intervenientes
+    ? await sb.from('perfis').select('razao_social, nome').eq('id', contrato.user_id).maybeSingle()
+    : { data: null }
   const inq = Array.isArray(contrato.inquilino) ? contrato.inquilino[0] : contrato.inquilino
   const im = Array.isArray(contrato.imovel) ? contrato.imovel[0] : contrato.imovel
-  return clausulasAutomaticas(vinculos as VinculoParaClausula[] | null, {
+  const dosVinculos = clausulasAutomaticas(vinculos as VinculoParaClausula[] | null, {
     finalidade: (contrato.finalidade ?? 'residencial') as Finalidade,
     locatario_nome: (inq as { nome?: string } | null)?.nome ?? 'LOCATÁRIO',
     tem_administracao: (contrato.taxa_admin_valor ?? 0) > 0,
     prazo_titularidade_dias_uteis: contrato.prazo_titularidade_dias_uteis,
     imovel: (im as ContextoClausula['imovel']) ?? null,
   })
+  return [...clausulasIntervenientes(intervenientes, perfil?.razao_social || perfil?.nome || null), ...dosVinculos]
 }

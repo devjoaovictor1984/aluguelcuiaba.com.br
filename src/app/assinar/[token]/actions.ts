@@ -7,6 +7,7 @@ import { enviarEmail } from '@/lib/email/sender'
 import { subirSelfieBase64 } from '@/lib/storage/selfies'
 import { garantirCodigoValidacao } from '@/lib/crm/validacao-codigo'
 import { nomeDocumento, type TipoAssinatura } from '@/lib/crm/assinatura-tipos'
+import { processoPodeConcluir } from '@/lib/contratos/intervenientes'
 
 function hashOtp(code: string): string {
   return createHash('sha256').update(code).digest('hex')
@@ -30,6 +31,7 @@ interface SignatarioRow {
   status: string
   otp_hash: string | null
   otp_expira_em: string | null
+  interveniente_id: string | null
   assinatura: ProcRow | ProcRow[] | null
 }
 
@@ -37,14 +39,53 @@ async function carregar(token: string): Promise<{ sig?: SignatarioRow; proc?: Pr
   const admin = createAdminClient()
   const { data } = await admin
     .from('contrato_assinatura_signatarios')
-    .select('id, assinatura_id, nome, email, celular, status, otp_hash, otp_expira_em, assinatura:contrato_assinaturas!inner(user_id, status, titulo, exigir_otp, tipo_contrato, contrato_id)')
+    .select('id, assinatura_id, nome, email, celular, status, otp_hash, otp_expira_em, interveniente_id, assinatura:contrato_assinaturas!inner(user_id, status, titulo, exigir_otp, tipo_contrato, contrato_id)')
     .eq('token', token)
     .maybeSingle()
   if (!data) return { error: 'Link inválido ou não encontrado.' }
   const proc = (Array.isArray(data.assinatura) ? data.assinatura[0] : data.assinatura) ?? undefined
   if (!proc) return { error: 'Processo não encontrado.' }
   if (proc.status === 'cancelado') return { error: 'Esta solicitação foi cancelada.' }
+  if (data.status === 'recusado') return { error: 'Você recusou esta assinatura. Fale com quem enviou o documento.' }
+  // Com assinatura facultativa o processo pode fechar antes de todos assinarem.
+  if (proc.status === 'concluido' && data.status !== 'assinado') return { error: 'Este documento já foi concluído.' }
   return { sig: data as SignatarioRow, proc }
+}
+
+/** Primeira vez que a pessoa abre o link. Chamada pelo navegador: prévia de WhatsApp não conta. */
+export async function registrarVisualizacao(token: string): Promise<void> {
+  const { sig } = await carregar(token)
+  if (!sig || sig.status !== 'pendente') return
+  await createAdminClient()
+    .from('contrato_assinatura_signatarios')
+    .update({ visualizado_em: new Date().toISOString() })
+    .eq('id', sig.id).is('visualizado_em', null)
+}
+
+/** Recusa do interveniente anuente. As demais partes seguem sem essa opção. */
+export async function recusarAssinatura(token: string, motivo: string): Promise<{ error?: string; ok?: boolean }> {
+  const { sig, proc, error } = await carregar(token)
+  if (!sig || !proc) return { error: error ?? 'Link inválido.' }
+  if (!sig.interveniente_id) return { error: 'Fale com quem enviou o documento.' }
+  if (sig.status !== 'pendente') return { error: 'Você já assinou este contrato.' }
+  const admin = createAdminClient()
+  const texto = (motivo ?? '').trim().slice(0, 500) || null
+  const { data: feito, error: upErr } = await admin
+    .from('contrato_assinatura_signatarios')
+    .update({ status: 'recusado', recusado_em: new Date().toISOString(), recusa_motivo: texto, otp_hash: null, otp_expira_em: null })
+    .eq('id', sig.id).eq('status', 'pendente').select('id')
+  if (upErr || !feito?.length) return { error: 'Não consegui registrar a recusa. Tente de novo.' }
+  if (proc.tipo_contrato === 'locacao') {
+    const { data: g } = await admin.from('contrato_geracoes').select('contrato_id').eq('id', proc.contrato_id).maybeSingle()
+    if (g) {
+      await admin.from('eventos_contrato').insert({
+        contrato_id: g.contrato_id, user_id: proc.user_id, tipo: 'contrato_atualizado',
+        descricao: `${sig.nome} (interveniente anuente) recusou a assinatura do contrato`,
+        metadata: { signatario_id: sig.id, interveniente_id: sig.interveniente_id },
+      })
+    }
+  }
+  return { ok: true }
 }
 
 // Salva e-mail + celular informados pelo signatário no momento de assinar.
@@ -158,12 +199,12 @@ export async function confirmarAssinatura(token: string, payload: {
   if (upErr) return { error: upErr.message }
 
   // Todos assinaram? → conclui o processo, TRAVA o contrato e envia a via final
-  const { data: pendentes } = await admin
+  // Interveniente marcado como facultativo não segura a conclusão.
+  const { data: situacao } = await admin
     .from('contrato_assinatura_signatarios')
-    .select('id')
+    .select('status, obrigatorio')
     .eq('assinatura_id', sig.assinatura_id)
-    .neq('status', 'assinado')
-  if ((pendentes?.length ?? 0) === 0) {
+  if (processoPodeConcluir(situacao ?? [])) {
     await admin
       .from('contrato_assinaturas')
       .update({ status: 'concluido', concluido_em: agora })
@@ -197,6 +238,7 @@ export async function confirmarAssinatura(token: string, payload: {
       .from('contrato_assinatura_signatarios')
       .select('nome, email, token')
       .eq('assinatura_id', sig.assinatura_id)
+      .eq('status', 'assinado')
     for (const t of todos ?? []) {
       const dl = `${base}/api/assinaturas/${sig.assinatura_id}/pdf-final?st=${t.token}`
       await enviarEmail({

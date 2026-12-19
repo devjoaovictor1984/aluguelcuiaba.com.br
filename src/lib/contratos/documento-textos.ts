@@ -61,12 +61,49 @@ export const ORIGENS_AUTOMATICAS = {
     rotulo: 'Titularidade das contas de consumo',
     assunto: /titularidade|contas?\s+de\s+consumo|energia\s+el[eé]trica/i,
   },
+  intervenientes: {
+    rotulo: 'Intervenientes anuentes',
+    assunto: /^d[oa]s?\s+intervenientes?\s+anuentes?/i,
+  },
+  parceria_intermediacao: {
+    rotulo: 'Parceria de intermediação e comissão',
+    assunto: /parceria\s+(de|na)\s+intermedia|(corretor|imobili[aá]ria)(a|es|as)?\s+parceir|(partilha|divis[aã]o|rateio)\s+d[ae]\s+comiss/i,
+  },
 } as const
 
 export type OrigemAutomatica = keyof typeof ORIGENS_AUTOMATICAS
 
 export const ehOrigemAutomatica = (v: unknown): v is OrigemAutomatica =>
   typeof v === 'string' && v in ORIGENS_AUTOMATICAS
+
+/** Cláusula do contrato, escrita à mão, que já trata da parceria. */
+export function clausulaPropriaDeParceria<T extends { titulo: string; corpo: string; origem?: string | null }>(clausulas: T[]): T | null {
+  return clausulas.find(c => !c.origem && !corpoVazio(c.corpo)
+    && ORIGENS_AUTOMATICAS.parceria_intermediacao.assunto.test(c.titulo)) ?? null
+}
+
+/**
+ * Automáticas que de fato entram no documento:
+ *  - a personalizada já está nas cláusulas do contrato, com `origem`;
+ *  - a da parceria dá lugar a uma cláusula escrita à mão sobre o mesmo
+ *    assunto. O operador decide no editor se troca pela automática.
+ */
+export function automaticasVigentes<T extends { origem: string }>(
+  clausulas: Array<{ titulo: string; corpo: string; origem?: string | null }>,
+  automaticas: T[],
+): T[] {
+  return automaticas.filter(a =>
+    !clausulas.some(c => c.origem === a.origem)
+    && !(a.origem === 'parceria_intermediacao' && clausulaPropriaDeParceria(clausulas)))
+}
+
+/** A da parceria sai perto do fim, antes do foro; as outras, depois de "Das partes". */
+export const ehDoFim = (origem: string): boolean => origem === 'parceria_intermediacao'
+
+export function indiceDoFim(clausulas: Array<{ titulo: string }>): number {
+  const i = clausulas.findIndex(c => /\bforo\b/i.test(c.titulo))
+  return i >= 0 ? i : clausulas.length
+}
 
 const normalizarTitulo = (t: string) =>
   t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()

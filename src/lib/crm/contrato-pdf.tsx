@@ -99,7 +99,7 @@ export interface ContratoPDFData {
   proprietario_representante_cpf?: string | null
   proprietario_representante_qualificacao?: string | null
   /** Assinaturas desenhadas (base64) por papel — sobrepostas na linha de cada parte quando assinado pela plataforma. */
-  assinaturas_partes?: Array<{ papel: string; nome: string; imagem: string }>
+  assinaturas_partes?: Array<{ papel: string; nome: string; imagem: string; interveniente_id?: string | null }>
   /** True quando há administração imobiliária — quem assina é o admin/corretor representando o locador. */
   tem_administracao: boolean
   admin_responsavel_nome: string | null   // nome do corretor (ex: João Victor Vieira)
@@ -121,6 +121,19 @@ export interface ContratoPDFData {
   /** Qualificação completa do cônjuge pro corpo (gerada em montar.ts) */
   conjuge_qualificacao?: string | null
 
+  /** Intervenientes anuentes (v110). Ausente ou vazio: nada aparece. */
+  intervenientes?: Array<{
+    id: string
+    /** Papel completo, no bloco de assinatura. */
+    papel: string
+    /** Só a participação, na coluna estreita da capa. */
+    participacao: string
+    nome: string
+    documento: string | null
+    representante: { nome: string; cpf: string | null } | null
+    /** Já formatado: "CRECI-MT: 1234". */
+    creci: string | null
+  }>
   // Moradores adicionais (co-locatários solidários, moradores, responsáveis financeiros)
   moradores_adicionais: Array<{
     nome: string
@@ -536,7 +549,7 @@ export function ContratoDocument({ data }: { data: ContratoPDFData }) {
   const atuacao = data.tipo_atuacao ?? (data.tem_administracao ? 'administracao' : 'administracao')
 
   // Assinaturas desenhadas (plataforma) — casadas com o bloco pela palavra-chave do papel.
-  const assinaturasPartes = data.assinaturas_partes ?? []
+  const assinaturasPartes = (data.assinaturas_partes ?? []).filter(a => !a.interveniente_id)
   // Casa pela ORDEM das palavras-chave, não pela ordem dos signatários: em
   // contrato com administração quem assina o bloco é a administradora, e um
   // "Locador(a)" avulso na lista não pode roubar o lugar dela.
@@ -547,6 +560,10 @@ export function ContratoDocument({ data }: { data: ContratoPDFData }) {
     }
     return null
   }
+  // Interveniente casa pelo id do cadastro: um corretor parceiro pode ter o
+  // mesmo nome de outra parte, e a assinatura de um não cai na linha do outro.
+  const sigDeInterveniente = (id: string): string | null =>
+    (data.assinaturas_partes ?? []).find(a => a.interveniente_id === id)?.imagem ?? null
   const sigsTestemunha = assinaturasPartes.filter(a => (a.papel ?? '').toLowerCase().includes('testemunh'))
   // Pro termo de chaves, onde os recebedores são vários: casa pelo nome.
   const sigDeNome = (nome: string | null | undefined): string | null => {
@@ -1434,6 +1451,26 @@ export function ContratoDocument({ data }: { data: ContratoPDFData }) {
           </>
           )}
 
+          {/* Intervenientes anuentes: categoria própria, nunca testemunha */}
+          {!isAdmin && (data.intervenientes ?? []).map(i => {
+            const sig = sigDeInterveniente(i.id)
+            return (
+              <View key={i.id} wrap={false} style={{ marginBottom: 22 }}>
+                <Text style={blocoPapel}>{i.papel.toUpperCase()}</Text>
+                <Text style={blocoNome}>{i.nome}</Text>
+                {i.documento && <Text style={blocoSecundario}>{docLabel(i.documento)}: {i.documento}</Text>}
+                {i.creci && <Text style={blocoSecundario}>{i.creci}</Text>}
+                {i.representante && (
+                  <Text style={blocoSecundario}>
+                    Representada por {i.representante.nome}{i.representante.cpf ? ` (CPF: ${i.representante.cpf})` : ''}
+                  </Text>
+                )}
+                {sig && <Image src={sig} style={ASSIN_IMG} />}
+                <View style={linhaAssinatura} />
+              </View>
+            )
+          })}
+
           {/* Testemunhas */}
           {(data.testemunhas.length > 0 ? data.testemunhas : [null, null]).map((t, idx) => (
             <View key={idx} {...inteiro} style={{ marginBottom: 22 }}>
@@ -1831,6 +1868,9 @@ function PartesCapa({
   }
   if (data.fiador_nome) {
     linhas.push({ papel: 'Fiador', nome: data.fiador_nome, cpf: data.fiador_cpf })
+  }
+  for (const i of data.intervenientes ?? []) {
+    linhas.push({ papel: i.participacao, nome: i.nome, cpf: i.documento })
   }
 
   return (

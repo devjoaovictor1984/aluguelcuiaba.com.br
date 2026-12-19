@@ -6,12 +6,15 @@ import { PenLine, Plus, Trash2, Loader2, Send, Copy, Check, Clock, CheckCircle2,
 import { criarProcessoAssinatura, cancelarProcessoAssinatura, atualizarEmailSignatario, reenviarConviteSignatario } from '../assinatura-actions'
 import { ConfirmarEnvioAssinatura } from './confirmar-envio-assinatura'
 import { nomeDocumento, type TipoAssinatura } from '@/lib/crm/assinatura-tipos'
+import { STATUS_ASSINATURA, statusAssinatura } from '@/lib/contratos/intervenientes'
 
-interface Sugestao { nome: string; email: string; papel: string }
+interface Sugestao { nome: string; email: string; papel: string; interveniente_id?: string; obrigatorio?: boolean }
 interface SignatarioStatus {
   id: string; nome: string; email: string; papel: string | null; status: string; token: string
   assinado_em: string | null; ip: string | null; geo: string | null; user_agent: string | null
   otp_verificado: boolean; selfie_url: string | null
+  obrigatorio?: boolean; convite_enviado_em?: string | null; visualizado_em?: string | null
+  recusado_em?: string | null; recusa_motivo?: string | null
 }
 interface Processo { id: string; status: string; created_at: string; codigo_validacao: string | null; signatarios: SignatarioStatus[] }
 
@@ -45,7 +48,7 @@ interface Props {
   processos: Processo[]
 }
 
-interface Linha { nome: string; email: string; papel: string }
+interface Linha { nome: string; email: string; papel: string; interveniente_id?: string; obrigatorio?: boolean }
 
 export function PainelAssinatura({ tipoContrato, contratoId, titulo, baseUrl, sugestoes, processos }: Props) {
   const router = useRouter()
@@ -87,7 +90,7 @@ export function PainelAssinatura({ tipoContrato, contratoId, titulo, baseUrl, su
     })
   }
 
-  const set = (i: number, campo: keyof Linha, v: string) =>
+  const set = (i: number, campo: 'nome' | 'email' | 'papel', v: string) =>
     setLinhas(prev => prev.map((l, idx) => idx === i ? { ...l, [campo]: v } : l))
   const add = () => setLinhas(prev => [...prev, { nome: '', email: '', papel: '' }])
   const rem = (i: number) => setLinhas(prev => prev.filter((_, idx) => idx !== i))
@@ -192,7 +195,7 @@ export function PainelAssinatura({ tipoContrato, contratoId, titulo, baseUrl, su
               <button
                 key={i}
                 type="button"
-                onClick={() => setLinhas(prev => [...prev.filter(l => l.nome.trim() || l.email.trim()), { nome: s.nome, email: s.email, papel: s.papel }])}
+                onClick={() => setLinhas(prev => [...prev.filter(l => l.nome.trim() || l.email.trim()), { ...s }])}
                 className="text-[11px] bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 px-2 py-0.5 rounded-full"
               >
                 + {s.nome} <span className="text-violet-400">({s.papel})</span>
@@ -271,15 +274,22 @@ export function PainelAssinatura({ tipoContrato, contratoId, titulo, baseUrl, su
 
               <ul className="space-y-1.5">
                 {p.signatarios.map(s => {
-                  const pendente = s.status !== 'assinado' && p.status !== 'concluido'
+                  const pendente = s.status === 'pendente' && p.status !== 'concluido'
+                  const situacao = STATUS_ASSINATURA[statusAssinatura(s, p.status)]
                   return (
                     <li key={s.token} className="text-xs bg-gray-50 rounded-lg px-2 py-1.5">
                       <div className="flex items-center gap-2">
                         {s.status === 'assinado'
                           ? <CheckCircle2 size={13} className="text-green-600 shrink-0" />
+                          : s.status === 'recusado' ? <X size={13} className="text-rose-600 shrink-0" />
                           : <Clock size={13} className="text-amber-500 shrink-0" />}
                         <span className="font-medium text-gray-800">{s.nome}</span>
                         <span className="text-gray-400 flex-1 truncate">{s.papel ? `· ${s.papel}` : ''}</span>
+                        {s.status !== 'assinado' && (
+                          <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-full shrink-0 ${situacao.cls}`}>
+                            {situacao.label}{s.obrigatorio === false ? ' · facultativa' : ''}
+                          </span>
+                        )}
                         {reenviado === s.id && <span className="text-[10px] font-semibold text-green-600">enviado ✓</span>}
                         {pendente && (
                           <span className="flex items-center gap-0.5 shrink-0">
@@ -320,6 +330,13 @@ export function PainelAssinatura({ tipoContrato, contratoId, titulo, baseUrl, su
                           </>
                         )}
                       </div>
+
+                      {s.status === 'recusado' && (
+                        <p className="mt-1 pl-5 text-[11px] text-rose-700">
+                          Recusou em {fmtDataHora(s.recusado_em ?? null)}{s.recusa_motivo ? `: ${s.recusa_motivo}` : '.'}
+                          {s.obrigatorio !== false && p.status !== 'concluido' ? ' A assinatura é obrigatória: cancele este envio, ajuste o contrato e envie de novo.' : ''}
+                        </p>
+                      )}
 
                       {/* Trilha de auditoria — o que prova a autoria da assinatura.
                           Vai igual no certificado anexo ao PDF final; aqui é só pra

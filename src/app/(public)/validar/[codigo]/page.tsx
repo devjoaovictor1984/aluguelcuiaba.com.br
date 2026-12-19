@@ -45,6 +45,7 @@ export default async function ResultadoValidacaoPage({
         .from('contrato_assinatura_signatarios')
         .select('nome, papel, assinado_em, ordem')
         .eq('assinatura_id', proc.id)
+        .eq('status', 'assinado')
         .order('ordem', { ascending: true })
     : { data: null }
 

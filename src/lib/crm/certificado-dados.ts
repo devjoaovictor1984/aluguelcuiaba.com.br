@@ -31,7 +31,7 @@ export async function montarCertificado(
 ): Promise<{ cert: CertificadoData; tokenInterno: string | null }> {
   const { data: signatarios } = await admin
     .from('contrato_assinatura_signatarios')
-    .select('nome, email, celular, papel, status, assinado_em, otp_verificado_em, ip, geo, user_agent, selfie_path, selfie_b64, assinatura_b64, token')
+    .select('nome, email, celular, papel, status, obrigatorio, assinado_em, otp_verificado_em, ip, geo, user_agent, selfie_path, selfie_b64, assinatura_b64, token')
     .eq('assinatura_id', proc.id)
     .order('ordem', { ascending: true })
 
@@ -66,6 +66,9 @@ export async function montarCertificado(
       selfie_url: selfiesUrl[i],
       assinatura_b64: s.assinatura_b64,
       pendente: s.status !== 'assinado',
+      texto_pendente: s.status === 'recusado' ? 'Recusou a assinatura.'
+        : !opts.parcial && s.obrigatorio === false ? 'Não assinou (assinatura facultativa).'
+        : undefined,
     })),
   }
 

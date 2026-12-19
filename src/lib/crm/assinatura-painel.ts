@@ -26,6 +26,11 @@ export interface SignatarioPainel {
   user_agent: string | null
   otp_verificado: boolean
   selfie_url: string | null
+  obrigatorio: boolean
+  convite_enviado_em: string | null
+  visualizado_em: string | null
+  recusado_em: string | null
+  recusa_motivo: string | null
 }
 
 export interface ProcessoPainel {
@@ -51,6 +56,11 @@ interface SigRow {
   otp_verificado_em: string | null
   selfie_path: string | null
   selfie_b64: string | null
+  obrigatorio: boolean | null
+  convite_enviado_em: string | null
+  visualizado_em: string | null
+  recusado_em: string | null
+  recusa_motivo: string | null
 }
 
 export async function carregarProcessosAssinatura(
@@ -63,7 +73,8 @@ export async function carregarProcessosAssinatura(
     .from('contrato_assinaturas')
     .select(
       'id, status, created_at, codigo_validacao, signatarios:contrato_assinatura_signatarios(' +
-      'id, nome, email, papel, status, token, ordem, assinado_em, ip, geo, user_agent, otp_verificado_em, selfie_path, selfie_b64)',
+      'id, nome, email, papel, status, token, ordem, assinado_em, ip, geo, user_agent, otp_verificado_em, selfie_path, selfie_b64, ' +
+      'obrigatorio, convite_enviado_em, visualizado_em, recusado_em, recusa_motivo)',
     )
     .eq('user_id', userId)
     .eq('tipo_contrato', tipoContrato)
@@ -95,6 +106,11 @@ export async function carregarProcessosAssinatura(
             geo: s.geo,
             user_agent: s.user_agent,
             otp_verificado: !!s.otp_verificado_em,
+            obrigatorio: s.obrigatorio !== false,
+            convite_enviado_em: s.convite_enviado_em,
+            visualizado_em: s.visualizado_em,
+            recusado_em: s.recusado_em,
+            recusa_motivo: s.recusa_motivo,
             // URL curta só pro render do painel; base64 é fallback pré-v82.
             selfie_url: (await assinarUrlSelfie(admin, s.selfie_path, 900)) ?? s.selfie_b64 ?? null,
           })),

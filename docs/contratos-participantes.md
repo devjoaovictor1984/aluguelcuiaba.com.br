@@ -117,6 +117,37 @@ evento `contrato_atualizado` em `eventos_contrato`, que é o histórico. Os
 comprovantes vão para o bucket `contratos-docs` e a tabela
 `contratos_documentos`, com tipo `outro`.
 
+## Intervenientes anuentes (v110)
+
+Corretor ou imobiliária parceira que participou da intermediação. Não é
+parte, fiador nem testemunha. Fica em tabela própria
+(`contrato_intervenientes`), não em `contratos_moradores`.
+
+- **Dados copiados:** mudar a pessoa em Clientes não muda o contrato.
+- **Foto:** ao enviar para assinatura, ou ao anexar o contrato assinado, os
+  dados vão para `contrato_geracoes.intervenientes_snapshot`. Dali em diante o
+  documento usa a foto. Sem foto e já assinado = sem intervenientes, o que
+  protege os contratos antigos.
+- **Trava:** em assinatura ou assinado, só mudam contato, dados de recebimento
+  e anotações. Mudar participante ou percentual pede termo aditivo.
+- **Cláusulas automáticas:** `intervenientes` (depois de "Das partes") e
+  `parceria_intermediacao` (antes do foro). Uma cláusula de parceria escrita à
+  mão segura a automática; o editor oferece a troca.
+- **Comissão:** `comissao_intermediacao_valor` ou, em branco, o primeiro
+  aluguel (quando ele é a comissão) ou a taxa sobre o aluguel. Sem encargos. A
+  administradora fica com o restante e a soma fecha no centavo.
+- **Repasse:** a situação é calculada do primeiro aluguel e de
+  `contrato_comissao_movimentos`, nunca gravada. Erro se corrige com estorno. O
+  sistema não faz Pix.
+- **Assinatura:** quem é facultativo não segura a conclusão, e não assina mais
+  depois dela. Só interveniente pode recusar pelo link. Recusa de obrigatório
+  mantém o processo aberto até o corretor cancelar.
+- **Dados sensíveis:** as tabelas só aceitam escrita pelo servidor. A chave Pix
+  não vai na carga da página nem no histórico.
+
+Código: `src/lib/contratos/intervenientes*.ts`,
+`contratos/[id]/actions-intervenientes.ts` e `src/components/crm/intervenientes/`.
+
 ## Compatibilidade
 
 - A v106 só adiciona colunas com default neutro: arrays vazios e datas nulas.
@@ -137,3 +168,6 @@ comprovantes vão para o bucket `contratos-docs` e a tabela
 - **E:** contrato antigo sem usuário autorizado.
 
 Também cobre as validações. Para rodar: `npm test`.
+
+`tests/contratos/intervenientes.test.ts` cobre os intervenientes: textos,
+partilha, repasse, assinatura, PDF e a foto do documento.

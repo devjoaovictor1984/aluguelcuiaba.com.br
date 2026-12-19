@@ -82,7 +82,7 @@ export default async function AssinarPage({ params }: Props) {
 
   const { data: sig } = await admin
     .from('contrato_assinatura_signatarios')
-    .select('nome, papel, email, celular, status, assinatura:contrato_assinaturas!inner(user_id, tipo_contrato, contrato_id, titulo, status, exigir_otp)')
+    .select('nome, papel, email, celular, status, interveniente_id, assinatura:contrato_assinaturas!inner(user_id, tipo_contrato, contrato_id, titulo, status, exigir_otp)')
     .eq('token', token)
     .maybeSingle()
 
@@ -91,6 +91,9 @@ export default async function AssinarPage({ params }: Props) {
     { user_id: string; tipo_contrato: TipoAssinatura; contrato_id: string; titulo: string | null; status: string; exigir_otp: boolean | null } | undefined
   if (!proc) return <PaginaErro titulo="Processo não encontrado" mensagem="Não foi possível localizar este contrato." />
   if (proc.status === 'cancelado') return <PaginaErro titulo="Solicitação cancelada" mensagem="O solicitante cancelou esta assinatura. Peça um novo link." />
+
+  if (sig.status === 'recusado') return <PaginaErro titulo="Assinatura recusada" mensagem="Você recusou esta assinatura. Se mudou de ideia, fale com quem enviou o documento." />
+  if (proc.status === 'concluido' && sig.status !== 'assinado') return <PaginaErro titulo="Documento concluído" mensagem="Este documento já foi concluído e não recebe mais assinaturas." />
 
   const { data: anunc } = await admin.from('perfis').select('razao_social, nome').eq('id', proc.user_id).maybeSingle()
   const nomeAnunc = anunc?.razao_social || anunc?.nome || 'AluguelCuiabá'
@@ -115,6 +118,7 @@ export default async function AssinarPage({ params }: Props) {
           titulo={proc.titulo ?? 'Contrato'}
           documento={documento}
           jaAssinado={sig.status === 'assinado'}
+          podeRecusar={!!sig.interveniente_id}
           exigirOtp={proc.exigir_otp !== false}
           emailInicial={(sig as { email?: string | null }).email ?? ''}
           celularInicial={(sig as { celular?: string | null }).celular ?? ''}

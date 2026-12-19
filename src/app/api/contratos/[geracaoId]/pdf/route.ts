@@ -17,9 +17,13 @@ import { urlsFotosInventario, LARGURA_PDF } from '@/lib/crm/inventario-fotos'
 import React from 'react'
 import { moradoresQueAssinam, rotuloPapel } from '@/lib/crm/papel-morador'
 import { textoPdfDeHtml, removerCaracteresSemGlifo } from '@/lib/contratos/texto-pdf'
-import { clausulasAutomaticas, type VinculoParaClausula } from '@/lib/contratos/clausulas-automaticas'
+import { clausulasAutomaticas, clausulasIntervenientes, type VinculoParaClausula } from '@/lib/contratos/clausulas-automaticas'
 import {
-  separarClausulasVazias, ehOrigemAutomatica, textoPersonalizado, CHAVES_DOCUMENTO,
+  formatarDocumento, papelAssinatura, rotuloParticipacao, textoCreci, verificarIntervenientes, type DocumentoIntervenientes,
+} from '@/lib/contratos/intervenientes'
+import { documentoAtual } from '@/lib/contratos/intervenientes-dados'
+import {
+  separarClausulasVazias, automaticasVigentes, ehDoFim, indiceDoFim, textoPersonalizado, CHAVES_DOCUMENTO,
   TABELA_OBSERVACAO_LEGADO, TABELA_OBSERVACAO_PADRAO, INVENTARIO_DECLARACAO_LEGADO, declaracaoInventarioPadrao,
   TERMO_DEVOLUCAO_LEGADO, TERMO_DEVOLUCAO_PADRAO, type QuemRecebe,
 } from '@/lib/contratos/documento-textos'
@@ -417,7 +421,7 @@ export async function GET(
   // 1. Carrega a geração
   const { data: geracao } = await admin
     .from('contrato_geracoes')
-    .select('id, user_id, contrato_id, tipo_seguro_incendio, saida_sem_multa_12m, clausulas, clausula_ids, testemunha_ids, clausulas_seguradora_texto, anexo_documento_ids, incluir_capa, capa_garantia_texto, capa_overrides, mostrar_modificacoes, modificacoes_texto')
+    .select('id, user_id, contrato_id, tipo_seguro_incendio, saida_sem_multa_12m, clausulas, clausula_ids, testemunha_ids, clausulas_seguradora_texto, anexo_documento_ids, incluir_capa, capa_garantia_texto, capa_overrides, mostrar_modificacoes, modificacoes_texto, status, intervenientes_snapshot')
     .eq('id', geracaoId)
     .maybeSingle()
 
@@ -426,7 +430,7 @@ export async function GET(
   }
 
   // Assinaturas desenhadas (plataforma) já registradas → sobrepõe na linha de cada parte
-  let assinaturasPartes: Array<{ papel: string; nome: string; imagem: string }> = []
+  let assinaturasPartes: Array<{ papel: string; nome: string; imagem: string; interveniente_id?: string | null }> = []
   const { data: procAssin } = await admin
     .from('contrato_assinaturas')
     .select('id, created_at')
@@ -435,10 +439,10 @@ export async function GET(
   if (procAssin) {
     const { data: sigs } = await admin
       .from('contrato_assinatura_signatarios')
-      .select('papel, nome, assinatura_b64').eq('assinatura_id', procAssin.id).eq('status', 'assinado')
+      .select('papel, nome, assinatura_b64, interveniente_id').eq('assinatura_id', procAssin.id).eq('status', 'assinado')
     assinaturasPartes = (sigs ?? [])
       .filter(s => s.assinatura_b64)
-      .map(s => ({ papel: s.papel ?? '', nome: s.nome ?? '', imagem: s.assinatura_b64 as string }))
+      .map(s => ({ papel: s.papel ?? '', nome: s.nome ?? '', imagem: s.assinatura_b64 as string, interveniente_id: s.interveniente_id }))
   }
 
   // 2. Carrega contrato + pessoas + imóvel
@@ -511,6 +515,12 @@ export async function GET(
     .eq('contrato_id', geracao.contrato_id)
   const finalidadeContrato = (contrato.finalidade ?? 'residencial') as 'residencial' | 'comercial' | 'misto'
 
+  // 2b2. Intervenientes anuentes. Documento em assinatura ou assinado usa a
+  //      foto tirada no envio; sem foto (contrato antigo), não há nenhum.
+  const intervenientes = procAssin || geracao.status === 'assinado'
+    ? (geracao.intervenientes_snapshot as DocumentoIntervenientes | null) ?? null
+    : await documentoAtual(admin, geracao.contrato_id)
+
   // 2c. Carrega testemunhas selecionadas
   const testemunhaIds = (geracao.testemunha_ids ?? []) as string[]
   const { data: testemunhasRaw } = testemunhaIds.length > 0
@@ -539,9 +549,6 @@ export async function GET(
   // inventário) só valem antes de existir processo de assinatura: a via
   // final de quem já recebeu o link sai igual ao que foi lido.
   const textosAtuais = !procAssin
-  // Automáticas que o operador personalizou: a cópia editada já está no
-  // snapshot (com `origem`) e a automática não é gerada de novo.
-  const origensPersonalizadas = new Set(snapshot.map(c => c.origem).filter(ehOrigemAutomatica))
   let clausulasOrdenadas: Array<{ titulo: string; corpo: string; modificada?: boolean }>
   if (snapshot.length > 0) {
     // Cláusula sem texto (só título, ou `<p></p>` do editor) não entra no
@@ -690,22 +697,32 @@ export async function GET(
     }
   }
 
-  // 6b2. Cláusulas sintéticas do usuário autorizado (papel ocupante_autorizado):
+  // 6b2. Cláusulas sintéticas dos intervenientes anuentes (qualificação junto
+  //      das partes; partilha da comissão antes do foro) e do usuário
+  //      autorizado (papel ocupante_autorizado):
   //      autorização de uso (art. 13 da Lei 8.245) e, quando alguém ficou
   //      obrigado a trocar contas de consumo, a cláusula de titularidade.
   //      Vão logo após "Das partes". Ver src/lib/contratos/usuario-autorizado*.
   //      Personalizada no editor → sai a cópia do snapshot, não esta.
   {
     const imAuto = Array.isArray(contrato.imovel) ? contrato.imovel[0] : contrato.imovel
-    const novas = clausulasAutomaticas(moradoresRaw as VinculoParaClausula[] | null, {
+    const automaticas = automaticasVigentes(snapshot, [
+      ...clausulasIntervenientes(intervenientes, perfil?.razao_social || perfil?.nome || null),
+      ...clausulasAutomaticas(moradoresRaw as VinculoParaClausula[] | null, {
       finalidade: finalidadeContrato,
       locatario_nome: inq?.nome ?? 'LOCATÁRIO',
       tem_administracao: (contrato.taxa_admin_valor ?? 0) > 0,
       prazo_titularidade_dias_uteis: contrato.prazo_titularidade_dias_uteis,
       imovel: imAuto ?? null,
-    })
-      .filter(c => !origensPersonalizadas.has(c.origem))
-      .map(c => ({ numero: 0, titulo: c.titulo, corpo: c.corpo }) as ContratoPDFClausula)
+      }),
+    ])
+    const paraPdf = (c: { titulo: string; corpo: string }) => ({ numero: 0, titulo: c.titulo, corpo: c.corpo }) as ContratoPDFClausula
+    const doFim = automaticas.filter(c => ehDoFim(c.origem)).map(paraPdf)
+    const novas = automaticas.filter(c => !ehDoFim(c.origem)).map(paraPdf)
+    if (doFim.length > 0) {
+      clausulas.splice(indiceDoFim(clausulas), 0, ...doFim)
+      clausulas.forEach((c, i) => { c.numero = i + 1 })
+    }
 
     if (novas.length > 0) {
       const idxPartes = clausulas.findIndex(c => /das partes/i.test(c.titulo))
@@ -899,6 +916,17 @@ export async function GET(
     conjuge_cpf: fmtCpf(inq?.conjuge_cpf ?? null),
     conjuge_papel: (contrato.conjuge_inquilino_papel ?? 'solidario') as 'solidario' | 'anuente' | 'nao_participa',
     moradores_adicionais: moradoresAdicionais,
+    intervenientes: (intervenientes?.itens ?? []).map(i => ({
+      id: i.id,
+      papel: papelAssinatura(i),
+      participacao: rotuloParticipacao(i),
+      nome: i.nome,
+      documento: formatarDocumento(i.cpf_cnpj),
+      representante: i.tipo_pessoa === 'pj' && i.representante_nome
+        ? { nome: i.representante_nome, cpf: i.representante_cpf ? formatarDocumento(i.representante_cpf) : null }
+        : null,
+      creci: textoCreci(i.creci, i.creci_uf)?.replace(' nº ', ': ') ?? null,
+    })),
     fiador_nome: fia?.nome ?? null,
     fiador_cpf: fmtCpf(fia?.cpf_cnpj ?? null),
     // Mantém a ordem em que o usuário escolheu
@@ -963,6 +991,8 @@ export async function GET(
         seguradora_ciente_usuario_em: contrato.seguradora_ciente_usuario_em ?? null,
         locatario_cpf_cnpj: inq?.cpf_cnpj ?? null,
       })),
+      // Documento que já saiu não é barrado por regra nova.
+      ...(procAssin ? [] : verificarIntervenientes(intervenientes, snapshot)),
     ]
     if (bloqueiaGeracao(itens)) {
       const bloqueios = itens.filter(i => i.severidade === 'block')

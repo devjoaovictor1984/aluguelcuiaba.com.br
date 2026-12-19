@@ -9,7 +9,8 @@ import { tituloDeReferencia } from '@/lib/contratos/modelo'
 import { contratoAssinado, MSG_CONTRATO_TRAVADO } from '@/lib/crm/assinatura-lock'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { carregarClausulasAutomaticas } from '@/lib/contratos/clausulas-automaticas'
-import { ehOrigemAutomatica, ORIGENS_AUTOMATICAS, CHAVES_DOCUMENTO, type OrigemAutomatica } from '@/lib/contratos/documento-textos'
+import { fotografarIntervenientes, situacaoDocumento } from '@/lib/contratos/intervenientes-dados'
+import { ehDoFim, indiceDoFim, ehOrigemAutomatica, ORIGENS_AUTOMATICAS, CHAVES_DOCUMENTO, type OrigemAutomatica } from '@/lib/contratos/documento-textos'
 
 type SB = Awaited<ReturnType<typeof createClient>>
 
@@ -676,6 +677,14 @@ export async function uploadContratoAssinado(geracaoId: string, formData: FormDa
 
   const { data: pub } = supabase.storage.from('contratos-pdf').getPublicUrl(path)
 
+  // Assinado por fora: os intervenientes ficam como estavam neste momento.
+  const adminFoto = createAdminClient()
+  const erroFoto = await fotografarIntervenientes(adminFoto, geracaoId, g.contrato_id, await situacaoDocumento(adminFoto, g.contrato_id))
+  if (erroFoto) {
+    await supabase.storage.from('contratos-pdf').remove([path])
+    return { error: erroFoto }
+  }
+
   const { error: dbErr } = await supabase
     .from('contrato_geracoes')
     .update({
@@ -987,7 +996,7 @@ export async function personalizarClausulaAutomatica(geracaoId: string, origem: 
   }
   const idxPartes = r.clausulas.findIndex(c => /das partes/i.test(c.titulo))
   const clausulas = [...r.clausulas]
-  clausulas.splice(idxPartes >= 0 ? idxPartes + 1 : clausulas.length, 0, nova)
+  clausulas.splice(ehDoFim(origem) ? indiceDoFim(clausulas) : idxPartes >= 0 ? idxPartes + 1 : clausulas.length, 0, nova)
   const res = await salvarSnap(supabase, acesso.userId, geracaoId, r.g.contrato_id, clausulas)
   if (res.error) return res
   await registrarEdicaoDocumento(r.g.contrato_id, acesso.userId,

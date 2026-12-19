@@ -11,6 +11,12 @@ import { urlsFotosInventario } from '@/lib/crm/inventario-fotos'
 import { ParcelaRow, type Parcela } from './_components/parcela-row'
 import { AcoesContrato } from './_components/acoes-contrato'
 import { MoradoresSecao, type MoradorRow, type PessoaOpcao } from './_components/moradores-secao'
+import { IntervenientesSecao } from './_components/intervenientes-secao'
+import { RepassesParceiros } from './_components/repasses-parceiros'
+import { comissaoSugerida, emReais, parcelaEmAberto, recebimentoPrimeiroAluguel, statusAssinatura } from '@/lib/contratos/intervenientes'
+import { situacaoDocumento } from '@/lib/contratos/intervenientes-dados'
+import { carregarRepasses } from '@/lib/contratos/intervenientes-repasses'
+import type { IntervenienteLinha } from '@/components/crm/intervenientes/lista-intervenientes'
 import { InventarioSecao, type ItemInventario } from './_components/inventario-secao'
 import { ApolicesSecao, type ApoliceRow } from './_components/apolices-secao'
 import { SinistroSecao, type SinistroRow } from './_components/sinistro-secao'
@@ -146,6 +152,31 @@ export default async function ContratoDetalhePage({ params }: { params: Promise<
   }))
 
   const pessoasDisponiveis: PessoaOpcao[] = (pessoasUser ?? []) as PessoaOpcao[]
+
+  // Intervenientes anuentes (v110). Sem Pix na carga da página: a chave só é
+  // buscada ao editar ou ao pagar.
+  const [{ data: intervenientesRaw }, docInt, repasses] = await Promise.all([
+    supabase.from('contrato_intervenientes')
+      .select('id, nome, tipo_pessoa, cpf_cnpj, creci, creci_uf, participacao, participacao_descricao, participa_comissao, comissao_percentual, assinatura_obrigatoria')
+      .eq('contrato_id', id).is('removido_em', null).order('ordem', { ascending: true }),
+    situacaoDocumento(supabase, id),
+    carregarRepasses(supabase, id),
+  ])
+  const idsInt = (intervenientesRaw ?? []).map(i => i.id)
+  const { data: assinaturasInt } = idsInt.length > 0
+    ? await supabase.from('contrato_assinatura_signatarios')
+        .select('interveniente_id, status, convite_enviado_em, visualizado_em, created_at, processo:contrato_assinaturas!inner(status)')
+        .in('interveniente_id', idsInt).order('created_at', { ascending: false })
+    : { data: [] }
+  const intervenientes: IntervenienteLinha[] = (intervenientesRaw ?? []).map(i => {
+    const sig = (assinaturasInt ?? []).find(a => a.interveniente_id === i.id)
+    const proc = Array.isArray(sig?.processo) ? sig?.processo[0] : sig?.processo
+    return {
+      ...i, comissao_percentual: Number(i.comissao_percentual) || 0,
+      assinatura: statusAssinatura(sig, (proc as { status: string } | undefined)?.status),
+    } as IntervenienteLinha
+  })
+  const comissaoBase = comissaoSugerida(contrato)
 
   // Inventário de bens (mobília item a item)
   const { data: inventarioRaw } = await supabase
@@ -522,6 +553,38 @@ export default async function ContratoDetalhePage({ params }: { params: Promise<
         prazoTitularidadeDiasUteis={contrato.prazo_titularidade_dias_uteis ?? 10}
         seguradoraCiente={{ em: contrato.seguradora_ciente_usuario_em ?? null, obs: contrato.seguradora_ciente_usuario_obs ?? null }}
       />
+
+      <IntervenientesSecao
+        key={`int-${contrato.comissao_intermediacao_valor ?? ''}-${contrato.parceria_mostrar_pix ?? ''}`}
+        contratoId={id}
+        linhas={intervenientes}
+        pessoas={pessoasDisponiveis}
+        comissao={{
+          definida: contrato.comissao_intermediacao_valor != null ? Number(contrato.comissao_intermediacao_valor) : null,
+          sugerida: comissaoBase,
+          vigente: docInt.snapshot?.comissao_total ?? (contrato.comissao_intermediacao_valor != null ? Number(contrato.comissao_intermediacao_valor) : comissaoBase),
+          mostrarPix: !!contrato.parceria_mostrar_pix,
+        }}
+        trava={docInt.trava}
+      />
+
+      {repasses && (
+        <div id="repasses">
+          <RepassesParceiros
+            contratoId={id}
+            itens={repasses.calculo.itens}
+            nomes={repasses.nomes}
+            prazos={repasses.prazos}
+            movimentos={repasses.movimentos}
+            primeiroAluguel={repasses.parcela ? {
+              aberto: parcelaEmAberto(repasses.parcela.status_pagamento),
+              vencido: parcelaEmAberto(repasses.parcela.status_pagamento) && repasses.parcela.vencimento < new Date().toISOString().slice(0, 10),
+              valor: Number(repasses.parcela.valor_total),
+              recebidoParcial: emReais(recebimentoPrimeiroAluguel(repasses.parcela, repasses.movimentos).parcialCentavos),
+            } : null}
+          />
+        </div>
+      )}
 
       <InventarioSecao contratoId={id} itens={inventario} />
 
