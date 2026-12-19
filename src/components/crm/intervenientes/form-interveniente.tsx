@@ -79,18 +79,47 @@ export function FormInterveniente({ inicial, pessoas, outros, somenteInternos = 
       : tipo === 'pf' && a.participacao === 'imobiliaria_parceira' ? 'corretor_parceiro' : a.participacao,
   }))
 
-  const escolherPessoa = (id: string) => {
+  /** `doc`: veio do CPF/CNPJ digitado, então o que já foi escrito na tela fica. */
+  const escolherPessoa = (id: string, doc?: string) => {
     setErro('')
     startTransition(async () => {
       const r = await dadosPessoaParaInterveniente(id)
       if (r.error || !r.dados) { setErro(r.error ?? 'Pessoa não encontrada.'); return }
-      const d = r.dados
-      setF(a => ({
-        ...paraForm({ ...d, participacao: d.tipo_pessoa === 'pj' ? 'imobiliaria_parceira' : 'corretor_parceiro' }),
-        id: a.id, salvar_no_cadastro: false,
-      }))
+      const d = paraForm(r.dados)
+      setF(a => {
+        if (doc && soDigitos(a.cpf_cnpj) !== doc) return a
+        const doContrato = {
+          id: a.id, salvar_no_cadastro: false, assinatura_obrigatoria: a.assinatura_obrigatoria,
+          participa_comissao: a.participa_comissao, comissao_percentual: a.comissao_percentual,
+          prazo_repasse_dias_uteis: a.prazo_repasse_dias_uteis || d.prazo_repasse_dias_uteis,
+          observacoes_internas: a.observacoes_internas, observacoes_repasse: a.observacoes_repasse,
+        }
+        if (!doc) return { ...d, ...doContrato }
+        const temPix = a.pix_chave || a.beneficiario_nome || a.beneficiario_documento
+        return {
+          ...d, ...doContrato,
+          nome: a.nome || d.nome, nome_fantasia: a.nome_fantasia || d.nome_fantasia, rg: a.rg || d.rg,
+          ...(a.creci ? { creci: a.creci, creci_uf: a.creci_uf } : {}),
+          ...(a.representante_nome || a.representante_cpf ? { representante_nome: a.representante_nome, representante_cpf: a.representante_cpf } : {}),
+          telefone: a.telefone || d.telefone, email: a.email || d.email,
+          ...(temPix ? {
+            pix_tipo: a.pix_tipo, pix_chave: a.pix_chave, beneficiario_nome: a.beneficiario_nome,
+            beneficiario_documento: a.beneficiario_documento, beneficiario_autorizado: a.beneficiario_autorizado,
+          } : {}),
+        }
+      })
       setBusca('')
     })
+  }
+
+  const digitarDocumento = (v: string) => {
+    const doc = soDigitos(v)
+    const mudou = doc !== soDigitos(f.cpf_cnpj)
+    // Outro documento é outra pessoa: solta o vínculo com o cadastro anterior.
+    setF(a => ({ ...a, cpf_cnpj: v, ...(mudou && a.pessoa_id ? { pessoa_id: '', salvar_no_cadastro: true } : {}) }))
+    if (!mudou || f.id || doc.length !== (pj ? 14 : 11)) return
+    const p = pessoas.find(x => soDigitos(x.cpf_cnpj) === doc)
+    if (p) escolherPessoa(p.id, doc)
   }
 
   const usarProprio = () => setF(a => ({
@@ -172,10 +201,10 @@ export function FormInterveniente({ inicial, pessoas, outros, somenteInternos = 
             <div className="grid sm:grid-cols-2 gap-3">
               {campo('nome', pj ? 'Razão social *' : 'Nome completo *', <input id={`${uid}-nome`} value={f.nome} onChange={e => set('nome', e.target.value)} className={inputCls} />, 'sm:col-span-2')}
               {pj && campo('fantasia', 'Nome fantasia', <input id={`${uid}-fantasia`} value={f.nome_fantasia} onChange={e => set('nome_fantasia', e.target.value)} className={inputCls} />)}
-              {campo('doc', pj ? 'CNPJ *' : 'CPF *', <InputCpfCnpj id={`${uid}-doc`} value={f.cpf_cnpj} maxLength={pj ? 18 : 14} onChange={v => set('cpf_cnpj', v)} className={inputCls} placeholder={pj ? '00.000.000/0000-00' : '000.000.000-00'} />)}
+              {campo('doc', pj ? 'CNPJ *' : 'CPF *', <InputCpfCnpj id={`${uid}-doc`} value={f.cpf_cnpj} maxLength={pj ? 18 : 14} onChange={digitarDocumento} className={inputCls} placeholder={pj ? '00.000.000/0000-00' : '000.000.000-00'} />)}
               {!pj && campo('rg', 'RG', <input id={`${uid}-rg`} value={f.rg} onChange={e => set('rg', e.target.value)} className={inputCls} />)}
-              {campo('creci', pj ? 'CRECI jurídico' : 'CRECI', <input id={`${uid}-creci`} value={f.creci} onChange={e => set('creci', e.target.value)} className={inputCls} />)}
-              {campo('uf', 'UF do CRECI', (
+              {campo('creci', pj ? 'CRECI jurídico (opcional)' : 'CRECI (opcional)', <input id={`${uid}-creci`} value={f.creci} onChange={e => set('creci', e.target.value)} className={inputCls} />)}
+              {campo('uf', 'UF do CRECI (opcional)', (
                 <select id={`${uid}-uf`} value={f.creci_uf} onChange={e => set('creci_uf', e.target.value)} className={inputCls}>
                   <option value="">—</option>
                   {UFS.map(u => <option key={u} value={u}>{u}</option>)}

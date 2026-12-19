@@ -15,7 +15,7 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { exigirAcessoCRM } from '@/lib/crm/acesso'
 import { formatarBRL } from '@/lib/formatters'
 import {
-  beneficiarioEhTerceiro, emCentavos, emReais, formatarDocumento, formatarPercentual, normalizarInterveniente,
+  beneficiarioEhTerceiro, dadosDoCadastro, emCentavos, emReais, formatarDocumento, formatarPercentual, normalizarInterveniente,
   parcelaEmAberto, partilhar, recebimentoPrimeiroAluguel, rotuloParticipacao, soDigitos, validarInterveniente,
   type IntervenienteInput,
 } from '@/lib/contratos/intervenientes'
@@ -73,23 +73,31 @@ function revalidar(contratoId: string) {
   revalidatePath('/painel/financeiro/comissoes')
 }
 
-/** Acha a pessoa pelo documento ou cria. Nunca altera cadastro que já existe. */
+/** Acha a pessoa pelo documento ou cria. No cadastro que já existe, só completa o CRECI em branco. */
 async function vincularPessoa(admin: Admin, userId: string, i: IntervenienteInput): Promise<string | null> {
   if (i.pessoa_id) {
-    const { data } = await admin.from('pessoas').select('id')
+    const { data } = await admin.from('pessoas').select('id, creci, creci_uf')
       .eq('id', i.pessoa_id).eq('user_id', userId).maybeSingle()
+    if (data) await completarCreci(admin, userId, data, i)
     return data?.id ?? null
   }
   if (!i.salvar_no_cadastro) return null
-  const { data: existente } = await admin.from('pessoas').select('id')
+  const { data: existente } = await admin.from('pessoas').select('id, creci, creci_uf')
     .eq('user_id', userId).is('deleted_at', null)
     .in('cpf_cnpj', [i.cpf_cnpj, formatarDocumento(i.cpf_cnpj)]).limit(1).maybeSingle()
-  if (existente) return existente.id
+  if (existente) { await completarCreci(admin, userId, existente, i); return existente.id }
   const { data: nova } = await admin.from('pessoas').insert({
     user_id: userId, tipo: 'outro', nome: i.nome, cpf_cnpj: i.cpf_cnpj, rg: i.rg, nome_fantasia: i.nome_fantasia,
     email: i.email, telefone: i.telefone, whatsapp: i.telefone, creci: i.creci, creci_uf: i.creci_uf,
   }).select('id').single()
   return nova?.id ?? null
+}
+
+async function completarCreci(
+  admin: Admin, userId: string, p: { id: string; creci: string | null; creci_uf: string | null }, i: IntervenienteInput,
+) {
+  if (!i.creci || (p.creci && (p.creci !== i.creci || p.creci_uf || !i.creci_uf))) return
+  await admin.from('pessoas').update({ creci: i.creci, creci_uf: i.creci_uf }).eq('id', p.id).eq('user_id', userId)
 }
 
 function paraLinha(i: IntervenienteInput, pessoaId: string | null, userId: string, autorizadoAntes?: { em: string | null; por: string | null }) {
@@ -120,24 +128,24 @@ function dadosRepasse(i: IntervenienteInput, terceiro: boolean, userId: string, 
 
 // ── Cadastro ────────────────────────────────────────────────────────
 
-/** Dados de uma pessoa já cadastrada, para preencher o formulário. */
+/** Dados de uma pessoa já cadastrada, completados pelo último contrato em que ela foi interveniente. */
 export async function dadosPessoaParaInterveniente(pessoaId: string): Promise<{ error?: string; dados?: Partial<IntervenienteInput> }> {
   const acesso = await exigirAcessoCRM()
   if (!UUID.test(pessoaId)) return { error: 'Pessoa inválida.' }
   const admin = createAdminClient()
   const { data: p, error } = await admin.from('pessoas')
-    .select('id, nome, cpf_cnpj, rg, nome_fantasia, email, telefone, whatsapp, creci, creci_uf')
+    .select('id, nome, cpf_cnpj, rg, nome_fantasia, email, telefone, whatsapp, creci, creci_uf, pix_tipo, pix_chave')
     .eq('id', pessoaId).eq('user_id', acesso.userId).is('deleted_at', null).maybeSingle()
   if (error) return { error: erroDoBanco(error) }
   if (!p) return { error: 'Pessoa não encontrada.' }
-  const pj = soDigitos(p.cpf_cnpj).length === 14
-  return {
-    dados: {
-      pessoa_id: p.id, tipo_pessoa: pj ? 'pj' : 'pf', nome: p.nome, cpf_cnpj: p.cpf_cnpj ?? '',
-      rg: p.rg, nome_fantasia: p.nome_fantasia, email: p.email, telefone: p.whatsapp || p.telefone,
-      creci: p.creci, creci_uf: p.creci_uf,
-    },
-  }
+  const doc = soDigitos(p.cpf_cnpj)
+  const { data: ultimo } = doc
+    ? await admin.from('contrato_intervenientes')
+        .select('nome_fantasia, rg, creci, creci_uf, representante_nome, representante_cpf, telefone, email, participacao, participacao_descricao, pix_tipo, pix_chave, beneficiario_nome, beneficiario_documento, prazo_repasse_dias_uteis')
+        .eq('user_id', acesso.userId).eq('cpf_cnpj', doc)
+        .order('created_at', { ascending: false }).limit(1).maybeSingle()
+    : { data: null }
+  return { dados: dadosDoCadastro(p, ultimo) }
 }
 
 /** Cadastro completo, com Pix. Só é pedido ao abrir a edição. */

@@ -48,6 +48,9 @@ export interface PessoaInput {
   nome_fantasia?: string | null
   inscricao_estadual?: string | null
   inscricao_municipal?: string | null
+  // Corretor ou imobiliária: reaproveitado no interveniente anuente (v110)
+  creci?: string | null
+  creci_uf?: string | null
   email?: string | null
   telefone?: string | null
   whatsapp?: string | null

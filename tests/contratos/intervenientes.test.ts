@@ -7,7 +7,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import {
-  calcularRepasses, cnpjValido, comissaoSugerida, cpfValido, normalizarInterveniente, papelAssinatura, partilhar,
+  calcularRepasses, cnpjValido, comissaoSugerida, cpfValido, dadosDoCadastro, lerCreci, normalizarInterveniente, papelAssinatura, partilhar,
   processoPodeConcluir, statusAssinatura, validarInterveniente, verificarIntervenientes,
   type DocumentoIntervenientes, type IntervenienteDoc, type IntervenienteInput, type MovimentoComissao, type ParcelaBase,
 } from '@/lib/contratos/intervenientes'
@@ -75,14 +75,45 @@ test('sem participação financeira: qualifica, mas não há cláusula de parcer
 })
 
 // ── Validação ──
-test('CPF, CNPJ, CRECI sem UF e participação', () => {
+test('CPF, CNPJ e participação', () => {
   assert.ok(cpfValido('529.982.247-25') && !cpfValido('529.982.247-26') && !cpfValido('11111111111'))
   assert.ok(cnpjValido('11.222.333/0001-81') && !cnpjValido('11222333000182'))
   assert.equal(validarInterveniente(entrada()), null)
-  assert.match(validarInterveniente(entrada({ creci: '12' }))!, /UF do CRECI/)
+  assert.equal(validarInterveniente(entrada({ creci: '12' })), null)
   assert.match(validarInterveniente(entrada({ participacao: 'imobiliaria_parceira' }))!, /pessoa jurídica/)
   assert.match(validarInterveniente(entrada({ participacao: 'outro' }))!, /Descreva/)
   assert.match(validarInterveniente(entrada({ tipo_pessoa: 'pj', cpf_cnpj: '11222333000181' }))!, /representante/)
+})
+
+test('CRECI aceita a UF junto do número, e ela não é obrigatória', () => {
+  for (const [txt, uf, esperado] of [
+    ['12130-F/MT', '', ['12130-F', 'MT']], ['CRECI-MT 12130', '', ['12130', 'MT']], ['CRECI/SP nº 12.130-F', '', ['12.130-F', 'SP']],
+    ['go 55', '', ['55', 'GO']], ['12130-F', '', ['12130-F', null]], ['14137-J', 'mt', ['14137-J', 'MT']],
+    ['55 SP', 'MT', ['55', 'MT']], ['', 'MT', [null, null]], ['CRECI', '', [null, null]],
+  ] as const) {
+    const r = lerCreci(txt, uf)
+    assert.deepEqual([r.creci, r.creci_uf], esperado, txt)
+  }
+  assert.equal(lerCreci('CRECI-MT 12130-F').creci, lerCreci('12130-F/MT').creci)
+})
+
+test('cadastro preenche CRECI e Pix, e o último contrato completa o resto', () => {
+  const p = {
+    id: 'p', nome: 'Parceiro Um', cpf_cnpj: '529.982.247-25', rg: null, nome_fantasia: null, email: 'a@b.co', telefone: null,
+    whatsapp: '65999990000', creci: '1234/MT', creci_uf: null, pix_tipo: 'cpf', pix_chave: '529.982.247-25',
+  }
+  const d = dadosDoCadastro(p, null)
+  assert.deepEqual([d.creci, d.creci_uf, d.pix_chave, d.beneficiario_documento, d.telefone], ['1234', 'MT', '52998224725', '52998224725', '65999990000'])
+  // Pronto para salvar sem digitar nada além do percentual e do prazo.
+  assert.equal(validarInterveniente(normalizarInterveniente({
+    ...d, assinatura_obrigatoria: true, participa_comissao: true, comissao_percentual: 25, prazo_repasse_dias_uteis: 5,
+  } as IntervenienteInput)), null)
+  // Chave inválida ou de outro documento não é aproveitada.
+  assert.equal(dadosDoCadastro({ ...p, pix_chave: '111' }, null).pix_chave, undefined)
+  assert.equal(dadosDoCadastro({ ...p, pix_tipo: 'cnpj', pix_chave: '11222333000181' }, null).pix_chave, undefined)
+  const u = dadosDoCadastro({ ...p, cpf_cnpj: '11222333000181', creci: null }, { creci: '99', creci_uf: 'MT', representante_nome: 'Rita', representante_cpf: '11144477735', prazo_repasse_dias_uteis: 3 })
+  assert.deepEqual([u.tipo_pessoa, u.creci, u.representante_nome, u.prazo_repasse_dias_uteis], ['pj', '99', 'Rita', 3])
+  assert.ok(!('comissao_percentual' in u) && !('beneficiario_autorizado' in u))
 })
 
 test('corretor PF recebe em Pix CNPJ só com autorização expressa', () => {

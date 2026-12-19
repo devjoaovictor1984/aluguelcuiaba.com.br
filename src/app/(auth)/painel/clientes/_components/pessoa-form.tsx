@@ -7,6 +7,7 @@ import { criarPessoa, atualizarPessoa, excluirPessoa, type PessoaInput, type Tip
 import { InputCpfCnpj, InputTelefone, InputCep } from '@/components/inputs/input-mascarado'
 import { maskCep } from '@/lib/formatters'
 import { parseValorBR } from '@/lib/utils'
+import { lerCreci, UFS } from '@/lib/contratos/intervenientes'
 
 interface Props {
   modo: 'novo' | 'editar'
@@ -70,6 +71,8 @@ export function PessoaForm({ modo, id, inicial = {}, redirectApos = '/painel/cli
   const [inscricaoEstadual, setInscricaoEstadual] = useState(inicial.inscricao_estadual ?? '')
   const [inscricaoMunicipal, setInscricaoMunicipal] = useState(inicial.inscricao_municipal ?? '')
   const ehPJ = (cpfCnpj?.replace(/\D/g, '').length ?? 0) === 14
+  const [creci, setCreci] = useState(inicial.creci ?? '')
+  const [creciUf, setCreciUf] = useState(inicial.creci_uf ?? '')
   const [email, setEmail] = useState(inicial.email ?? '')
   const [telefone, setTelefone] = useState(inicial.telefone ?? '')
   const [whatsapp, setWhatsapp] = useState(inicial.whatsapp ?? '')
@@ -155,6 +158,7 @@ export function PessoaForm({ modo, id, inicial = {}, redirectApos = '/painel/cli
       nome_fantasia: ehPJ ? nomeFantasia : null,
       inscricao_estadual: ehPJ ? inscricaoEstadual : null,
       inscricao_municipal: ehPJ ? inscricaoMunicipal : null,
+      ...lerCreci(creci, creciUf),
       email, telefone, whatsapp,
       endereco_cep: cep, endereco_logradouro: logradouro,
       endereco_numero: numero, endereco_complemento: complemento,
@@ -222,6 +226,17 @@ export function PessoaForm({ modo, id, inicial = {}, redirectApos = '/painel/cli
             <input value={nome} onChange={e => setNome(e.target.value)} required
               placeholder={ehPJ ? 'Razão social completa (ex: Comercial XYZ Ltda)' : 'Nome completo'}
               className={inputCls} />
+          </div>
+          <div>
+            <label htmlFor="pessoa-creci" className="text-xs font-medium text-gray-600 block mb-1">{ehPJ ? 'CRECI jurídico' : 'CRECI'}</label>
+            <input id="pessoa-creci" value={creci} onChange={e => setCreci(e.target.value)} placeholder="Só para corretor ou imobiliária" className={inputCls} />
+          </div>
+          <div>
+            <label htmlFor="pessoa-creci-uf" className="text-xs font-medium text-gray-600 block mb-1">UF do CRECI</label>
+            <select id="pessoa-creci-uf" value={creciUf} onChange={e => setCreciUf(e.target.value)} className={inputCls}>
+              <option value="">—</option>
+              {UFS.map(u => <option key={u} value={u}>{u}</option>)}
+            </select>
           </div>
 
           {ehPJ ? (

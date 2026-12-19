@@ -187,6 +187,22 @@ const limparTexto = (v: string | null | undefined, max: number): string | null =
 
 const limparNota = (v: string | null | undefined, max: number): string | null => (v ?? '').trim().slice(0, max) || null
 
+/**
+ * Aceita o CRECI do jeito que a pessoa escreve: "12130-F/MT", "CRECI-MT 12130",
+ * "MT 12130". A UF que vier junto do número vale quando o campo está vazio.
+ */
+export function lerCreci(creci: string | null | undefined, uf?: string | null): { creci: string | null; creci_uf: string | null } {
+  let n = (limparTexto(creci, 60) ?? '').replace(/^creci\b[\s\-/:.]*/i, '')
+  let achada: string | null = null
+  const fim = /^(.*\d.*?)[\s\-/]+([a-z]{2})$/i.exec(n)
+  const inicio = /^([a-z]{2})[\s\-/:.]+(.*\d.*)$/i.exec(n)
+  if (fim && UFS.includes(fim[2].toUpperCase())) { n = fim[1]; achada = fim[2].toUpperCase() }
+  else if (inicio && UFS.includes(inicio[1].toUpperCase())) { n = inicio[2]; achada = inicio[1].toUpperCase() }
+  n = n.replace(/^n[º°o.]+\s*/i, '').trim().slice(0, 30)
+  if (!n) return { creci: null, creci_uf: null }
+  return { creci: n, creci_uf: limparTexto(uf, 2)?.toUpperCase() ?? achada }
+}
+
 export function normalizarInterveniente(i: IntervenienteInput): IntervenienteInput {
   const pj = i.tipo_pessoa === 'pj'
   const com = !!i.participa_comissao
@@ -196,7 +212,6 @@ export function normalizarInterveniente(i: IntervenienteInput): IntervenienteInp
     : pixTipo === 'cpf' || pixTipo === 'cnpj' ? soDigitos(chaveCrua)
     : pixTipo === 'telefone' ? soDigitos(chaveCrua).replace(/^55(?=\d{10,11}$)/, '')
     : chaveCrua.toLowerCase().slice(0, 140)
-  const creci = limparTexto(i.creci, 30)
   return {
     id: i.id || null,
     pessoa_id: i.pessoa_id || null,
@@ -206,8 +221,7 @@ export function normalizarInterveniente(i: IntervenienteInput): IntervenienteInp
     nome_fantasia: pj ? limparTexto(i.nome_fantasia, 200) : null,
     cpf_cnpj: soDigitos(i.cpf_cnpj),
     rg: pj ? null : limparTexto(i.rg, 40),
-    creci,
-    creci_uf: creci ? limparTexto(i.creci_uf, 2)?.toUpperCase() ?? null : null,
+    ...lerCreci(i.creci, i.creci_uf),
     representante_nome: pj ? limparTexto(i.representante_nome, 200) : null,
     representante_cpf: pj ? soDigitos(i.representante_cpf) || null : null,
     telefone: soDigitos(i.telefone) || null,
@@ -236,6 +250,23 @@ export function beneficiarioEhTerceiro(i: Pick<IntervenienteInput, 'cpf_cnpj' | 
 
 const CHAVE_ALEATORIA = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/
 
+function erroDoPix(i: IntervenienteInput): string | null {
+  if (!i.pix_tipo) return null
+  const k = i.pix_chave
+  if (!k) return 'Informe a chave Pix.'
+  if (i.pix_tipo === 'cpf' && !cpfValido(k)) return 'Chave Pix: CPF inválido.'
+  if (i.pix_tipo === 'cnpj' && !cnpjValido(k)) return 'Chave Pix: CNPJ inválido.'
+  if (i.pix_tipo === 'telefone' && !telefoneValido(k)) return 'Chave Pix: telefone inválido.'
+  if (i.pix_tipo === 'email' && !emailValido(k)) return 'Chave Pix: e-mail inválido.'
+  if (i.pix_tipo === 'aleatoria' && !CHAVE_ALEATORIA.test(k)) return 'Chave Pix aleatória inválida.'
+  if (!i.beneficiario_documento) return 'Informe o nome e o CPF/CNPJ de quem recebe o Pix.'
+  // Chave de documento pertence ao dono do documento.
+  if ((i.pix_tipo === 'cpf' || i.pix_tipo === 'cnpj') && k !== i.beneficiario_documento) {
+    return 'A chave Pix é de um documento diferente do beneficiário informado.'
+  }
+  return null
+}
+
 /** Recebe o resultado de `normalizarInterveniente`. Devolve a 1ª mensagem de erro ou null. */
 export function validarInterveniente(i: IntervenienteInput): string | null {
   const pj = i.tipo_pessoa === 'pj'
@@ -245,7 +276,6 @@ export function validarInterveniente(i: IntervenienteInput): string | null {
     if (!i.representante_nome) return 'Informe o representante legal da empresa.'
     if (!cpfValido(i.representante_cpf)) return 'CPF do representante legal inválido.'
   }
-  if (i.creci && !i.creci_uf) return 'Informe a UF do CRECI.'
   if (i.creci_uf && !UFS.includes(i.creci_uf)) return 'UF do CRECI inválida.'
   if (i.telefone && !telefoneValido(i.telefone)) return 'Telefone inválido. Informe com DDD.'
   if (i.email && !emailValido(i.email)) return 'E-mail inválido.'
@@ -266,24 +296,74 @@ export function validarInterveniente(i: IntervenienteInput): string | null {
   if (bd && !cpfValido(bd) && !cnpjValido(bd)) return 'CPF/CNPJ do beneficiário inválido.'
   if (bd && !i.beneficiario_nome) return 'Informe o nome do beneficiário.'
   if (i.beneficiario_nome && !bd) return 'Informe o CPF/CNPJ do beneficiário.'
-  if (i.pix_tipo) {
-    const k = i.pix_chave
-    if (!k) return 'Informe a chave Pix.'
-    if (i.pix_tipo === 'cpf' && !cpfValido(k)) return 'Chave Pix: CPF inválido.'
-    if (i.pix_tipo === 'cnpj' && !cnpjValido(k)) return 'Chave Pix: CNPJ inválido.'
-    if (i.pix_tipo === 'telefone' && !telefoneValido(k)) return 'Chave Pix: telefone inválido.'
-    if (i.pix_tipo === 'email' && !emailValido(k)) return 'Chave Pix: e-mail inválido.'
-    if (i.pix_tipo === 'aleatoria' && !CHAVE_ALEATORIA.test(k)) return 'Chave Pix aleatória inválida.'
-    if (!bd) return 'Informe o nome e o CPF/CNPJ de quem recebe o Pix.'
-    // Chave de documento pertence ao dono do documento.
-    if ((i.pix_tipo === 'cpf' || i.pix_tipo === 'cnpj') && k !== bd) {
-      return 'A chave Pix é de um documento diferente do beneficiário informado.'
-    }
-  }
+  const erroPix = erroDoPix(i)
+  if (erroPix) return erroPix
   if (beneficiarioEhTerceiro(i) && !i.beneficiario_autorizado) {
     return 'O Pix vai para outra pessoa. Marque que o interveniente autorizou expressamente esse recebimento.'
   }
   return null
+}
+
+// ── Reaproveitamento do cadastro ────────────────────────────────────
+
+/** Colunas de `pessoas` que o formulário aproveita. */
+export interface PessoaCadastro {
+  id: string
+  nome: string
+  cpf_cnpj: string | null
+  rg: string | null
+  nome_fantasia: string | null
+  email: string | null
+  telefone: string | null
+  whatsapp: string | null
+  creci: string | null
+  creci_uf: string | null
+  pix_tipo: string | null
+  pix_chave: string | null
+}
+
+type UltimoUso = Partial<Pick<IntervenienteInput,
+  'nome_fantasia' | 'rg' | 'creci' | 'creci_uf' | 'representante_nome' | 'representante_cpf' | 'telefone' | 'email' | 'participacao'
+  | 'participacao_descricao' | 'pix_tipo' | 'pix_chave' | 'beneficiario_nome' | 'beneficiario_documento' | 'prazo_repasse_dias_uteis'>>
+
+/**
+ * Junta o cadastro com o último contrato em que a pessoa foi interveniente.
+ * O cadastro manda; o último uso completa o que ele não tem. Percentual e
+ * autorização para pagar a terceiro são de cada contrato e não são copiados.
+ */
+export function dadosDoCadastro(p: PessoaCadastro, ultimo: UltimoUso | null): Partial<IntervenienteInput> {
+  const doc = soDigitos(p.cpf_cnpj)
+  const pj = doc.length === 14
+  const creci = p.creci ? lerCreci(p.creci, p.creci_uf) : lerCreci(ultimo?.creci, ultimo?.creci_uf)
+  const pix = ultimo?.pix_chave
+    ? {
+        pix_tipo: ultimo.pix_tipo, pix_chave: ultimo.pix_chave,
+        beneficiario_nome: ultimo.beneficiario_nome, beneficiario_documento: ultimo.beneficiario_documento,
+      }
+    : pixDoCadastro(p, doc)
+  return {
+    pessoa_id: p.id, tipo_pessoa: pj ? 'pj' : 'pf', nome: p.nome, cpf_cnpj: doc,
+    rg: p.rg || ultimo?.rg, nome_fantasia: p.nome_fantasia || ultimo?.nome_fantasia,
+    email: p.email || ultimo?.email, telefone: p.whatsapp || p.telefone || ultimo?.telefone,
+    ...creci,
+    representante_nome: ultimo?.representante_nome, representante_cpf: ultimo?.representante_cpf,
+    participacao: ultimo?.participacao ?? (pj ? 'imobiliaria_parceira' : 'corretor_parceiro'),
+    participacao_descricao: ultimo?.participacao_descricao,
+    prazo_repasse_dias_uteis: ultimo?.prazo_repasse_dias_uteis,
+    ...pix,
+  }
+}
+
+/** Só aproveita a chave válida e da própria pessoa; a duvidosa fica em branco. */
+function pixDoCadastro(p: PessoaCadastro, doc: string): Partial<IntervenienteInput> {
+  if (!p.pix_chave || !TIPOS_PIX.some(t => t.valor === p.pix_tipo) || !doc) return {}
+  const i = normalizarInterveniente({
+    tipo_pessoa: 'pf', nome: p.nome, cpf_cnpj: doc, participacao: 'anuente', assinatura_obrigatoria: true,
+    participa_comissao: true, comissao_percentual: 1, prazo_repasse_dias_uteis: 0,
+    pix_tipo: p.pix_tipo as TipoPixInterveniente, pix_chave: p.pix_chave, beneficiario_nome: p.nome, beneficiario_documento: doc,
+  })
+  if (erroDoPix(i)) return {}
+  return { pix_tipo: i.pix_tipo, pix_chave: i.pix_chave, beneficiario_nome: i.beneficiario_nome, beneficiario_documento: doc }
 }
 
 // ── Partilha ────────────────────────────────────────────────────────

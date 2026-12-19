@@ -144,6 +144,11 @@ parte, fiador nem testemunha. Fica em tabela própria
   mantém o processo aberto até o corretor cancelar.
 - **Dados sensíveis:** as tabelas só aceitam escrita pelo servidor. A chave Pix
   não vai na carga da página nem no histórico.
+- **Cadastro reaproveitado:** escolher a pessoa, ou digitar o CPF/CNPJ dela,
+  preenche com o que está em Clientes (inclusive CRECI e Pix) e completa com o
+  último contrato em que ela foi interveniente. Percentual e autorização para
+  pagar a terceiro nunca são copiados. CRECI e UF são opcionais, e a UF pode vir
+  junto do número ("12130-F/MT"). Salvar completa o CRECI em branco em Clientes.
 
 Código: `src/lib/contratos/intervenientes*.ts`,
 `contratos/[id]/actions-intervenientes.ts` e `src/components/crm/intervenientes/`.
