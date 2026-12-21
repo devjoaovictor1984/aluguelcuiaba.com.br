@@ -58,6 +58,10 @@ da Hostinger (Web App → Environment variables); ninguém cola segredo em chat.
 
 Não copiar: `VERCEL_*`, `TURBO_*`, `NX_DAEMON` — são da plataforma.
 
+**Feito em 21/12/2026:** o arquivo `Documentos/aluguelcuiaba-producao.env` (fora do repo) já tem tudo montado a partir do `.env.local` — o Supabase dele é o de produção (conferido pela contagem de imóveis) — mais `CRON_SECRET`, par VAPID e `MAXIMIZA_WEBHOOK_SEGREDO` **novos**. Faltam só `SMTP_PASS` e `STRIPE_WEBHOOK_SECRET`. Stripe veio com chave de **teste**; trocar se produção usava live.
+
+**VAPID novo sem perder inscritos:** o modal de push (`ressincronizarChave`) detecta navegador inscrito com chave antiga e reinscreve sozinho na próxima visita; o `/api/push/subscribe` herda o `user_id` da inscrição antiga (`endpoint_anterior`) e apaga a linha velha.
+
 ## 4. Crons
 
 Na Vercel ficavam no `vercel.json` (horário **UTC**). Na Hostinger: hPanel →

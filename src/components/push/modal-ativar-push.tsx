@@ -32,6 +32,47 @@ function ehIosNaoInstalado(): boolean {
   return isIos && !standalone
 }
 
+function mesmosBytes(a: ArrayBuffer | null, b: Uint8Array): boolean {
+  if (!a) return false
+  const x = new Uint8Array(a)
+  if (x.length !== b.length) return false
+  for (let i = 0; i < x.length; i++) if (x[i] !== b[i]) return false
+  return true
+}
+
+async function ressincronizarChave(publicKey: string): Promise<void> {
+  const reg = await navigator.serviceWorker.ready
+  const atual = await reg.pushManager.getSubscription()
+  const chave = urlBase64ToUint8Array(publicKey)
+  // Sem inscrição: só refaz se este navegador já esteve inscrito (uma
+  // reinscrição anterior caiu entre o unsubscribe e o subscribe). Quem
+  // nunca se inscreveu é com o modal.
+  if (!atual && localStorage.getItem(ATIVO_KEY) !== '1') return
+  if (atual && mesmosBytes(atual.options.applicationServerKey, chave)) return
+
+  const endpointAnterior = atual?.endpoint ?? null
+  if (atual) await atual.unsubscribe()
+  const nova = await reg.pushManager.subscribe({
+    userVisibleOnly: true,
+    applicationServerKey: chave as BufferSource,
+  })
+  const json = nova.toJSON()
+  const res = await fetch('/api/push/subscribe', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      endpoint: json.endpoint,
+      p256dh: json.keys?.p256dh,
+      auth: json.keys?.auth,
+      user_agent: navigator.userAgent.slice(0, 200),
+      endpoint_anterior: endpointAnterior ?? undefined,
+    }),
+  })
+  // Servidor não gravou: desfaz no navegador, senão a próxima visita veria a
+  // chave certa e não tentaria de novo. ATIVO_KEY segue '1' e garante a volta.
+  if (!res.ok) await nova.unsubscribe()
+}
+
 interface Props {
   publicKey: string
 }
@@ -40,6 +81,17 @@ export function ModalAtivarPush({ publicKey }: Props) {
   const [mostrar, setMostrar] = useState(false)
   const [estado, setEstado] = useState<'idle' | 'inscrevendo' | 'sucesso' | 'erro' | 'ios-precisa-instalar' | 'bloqueado'>('idle')
   const [erro, setErro] = useState('')
+
+  // Quem já está inscrito com outra chave VAPID (a chave foi trocada) para de
+  // receber em silêncio: o navegador acha que está inscrito, o servidor
+  // assina com a chave nova e o push service recusa. Aqui refaz a inscrição
+  // com a chave atual, sem perguntar nada — a permissão já foi dada.
+  useEffect(() => {
+    if (!publicKey) return
+    if (!suportaPush()) return
+    if (Notification.permission !== 'granted') return
+    ressincronizarChave(publicKey).catch(() => { /* tenta de novo na próxima visita */ })
+  }, [publicKey])
 
   useEffect(() => {
     if (!publicKey) return
