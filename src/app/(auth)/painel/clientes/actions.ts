@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { exigirAcessoCRM } from '@/lib/crm/acesso'
 
 export type TipoPessoa = 'proprietario' | 'inquilino' | 'fiador' | 'testemunha' | 'outro'
@@ -174,15 +175,58 @@ export async function atualizarPessoa(id: string, input: PessoaInput) {
     return { error: `${campoLabel} já cadastrado em "${dup.nome}". Use outra pessoa ou ajuste o dado lá.` }
   }
 
+  const { data: antes } = await supabase
+    .from('pessoas').select('email, telefone, whatsapp').eq('id', id).maybeSingle()
+
+  const limpo = limpar(input)
   const { error } = await supabase
     .from('pessoas')
-    .update({ ...limpar(input), updated_at: new Date().toISOString() })
+    .update({ ...limpo, updated_at: new Date().toISOString() })
     .eq('id', id)
 
   if (error) return { error: error.message }
+  if (antes) await levarContatoAosIntervenientes(acesso.userId, id, antes, limpo)
   revalidatePath('/painel/clientes')
   revalidatePath(`/painel/clientes/${id}`)
   return { ok: true }
+}
+
+const soDigitos = (v: string | null | undefined) => (v ?? '').replace(/\D/g, '')
+const emailNormal = (v: string | null | undefined) => (v ?? '').trim().toLowerCase()
+
+/**
+ * O interveniente guarda uma cópia do contato de quando entrou no contrato.
+ * E-mail e telefone não fazem parte do texto do documento (só servem para o
+ * convite de assinatura e o contato), então acompanham o cadastro. Só segue
+ * quem estava vazio ou ainda igual ao cadastro antigo; um contato escrito à
+ * mão no contrato fica como está.
+ */
+async function levarContatoAosIntervenientes(
+  userId: string,
+  pessoaId: string,
+  antes: { email: string | null; telefone: string | null; whatsapp: string | null },
+  depois: PessoaInput,
+) {
+  const emailNovo = emailNormal(depois.email)
+  const telNovo = soDigitos(depois.whatsapp || depois.telefone)
+  const emailAntigo = emailNormal(antes.email)
+  const telAntigo = soDigitos(antes.whatsapp || antes.telefone)
+  // Sem retorno antecipado quando nada mudou: salvar o cadastro de novo
+  // também completa o interveniente que entrou antes de ter e-mail.
+  if (!emailNovo && !telNovo) return
+
+  const admin = createAdminClient()
+  const { data: linhas } = await admin
+    .from('contrato_intervenientes').select('id, email, telefone')
+    .eq('user_id', userId).eq('pessoa_id', pessoaId).is('removido_em', null)
+  for (const l of linhas ?? []) {
+    const patch: { email?: string; telefone?: string } = {}
+    const emailAtual = emailNormal(l.email)
+    if (emailNovo && emailNovo !== emailAtual && (!emailAtual || emailAtual === emailAntigo)) patch.email = emailNovo.slice(0, 200)
+    const telAtual = soDigitos(l.telefone)
+    if (telNovo && telNovo !== telAtual && (!telAtual || telAtual === telAntigo)) patch.telefone = telNovo
+    if (Object.keys(patch).length) await admin.from('contrato_intervenientes').update(patch).eq('id', l.id).eq('user_id', userId)
+  }
 }
 
 export async function excluirPessoa(id: string) {
