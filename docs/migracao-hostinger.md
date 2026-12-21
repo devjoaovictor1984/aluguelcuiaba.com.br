@@ -30,6 +30,10 @@ Medido em 21/12/2026 (Windows, build limpo): **~35 s, pico de ~3 GB de RAM**
 - **Plano B se o build estourar memória no servidor:** compilar no GitHub
   Actions (ou no PC) e subir o resultado, em vez de compilar na Hostinger.
 
+**Medido no servidor (21/12/2026):** o 1º build morreu após 5 min com `TurbopackInternalError: creating new process` — a hospedagem compartilhada não deixa o Turbopack abrir processos Node pros loaders (PostCSS, Sentry). Resolvido com `NEXT_BUILD_ENXUTO=1` (variável no painel), que no `next.config.ts` põe loaders e geração estática em threads, um worker só e teto de memória. O comando de build continua `npm run build` (o painel não aceita comando livre, só scripts que ele detectou). Webpack (`--webpack`) também compila, mas pede ~5,7 GB: descartado.
+
+**`request.url` atrás do proxy é `https://0.0.0.0:3000`.** Rota que monta redirecionamento com `request.url`/`nextUrl.origin` manda o usuário pra lá. Usar `origemPublica(request.headers)`. O `proxy.ts` (middleware) não sofre disso. O proxy repassa `Host`, `X-Forwarded-Host/Proto` e o IP real do cliente (IPv4 e IPv6) no `X-Forwarded-For`.
+
 As variáveis `NEXT_PUBLIC_*` entram **no build** (ficam gravadas no JS).
 Precisam estar cadastradas no painel **antes** do primeiro build.
 

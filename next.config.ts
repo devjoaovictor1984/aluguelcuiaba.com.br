@@ -1,7 +1,8 @@
 import type { NextConfig } from 'next'
 import { withSentryConfig } from '@sentry/nextjs'
 
-// Build em hospedagem compartilhada (Hostinger, `npm run build:hostinger`).
+// Build em hospedagem compartilhada (Hostinger: variável NEXT_BUILD_ENXUTO=1
+// cadastrada no painel do Web App; o comando de build segue `npm run build`).
 // Lá o build roda com limite de processos e de memória: o Turbopack, que por
 // padrão abre processos Node pra rodar loaders (PostCSS, Sentry), morria com
 // "TurbopackInternalError: creating new process". Aqui tudo vira thread, um

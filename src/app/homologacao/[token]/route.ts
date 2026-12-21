@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { abrirSessao, marcarCookieSessao } from '@/lib/homologacao/sessao'
+import { origemPublica } from '@/lib/url-publica'
 
 /**
  * Porta de entrada da sessão de homologação.
@@ -21,7 +22,9 @@ export async function GET(
   { params }: { params: Promise<{ token: string }> },
 ) {
   const { token } = await params
-  const base = req.nextUrl.origin
+  // Host público, não nextUrl.origin: atrás do proxy da hospedagem própria
+  // a URL interna chega como https://0.0.0.0:3000.
+  const base = origemPublica(req.headers)
 
   const { sessao, motivo } = await abrirSessao(token)
   if (!sessao) {
