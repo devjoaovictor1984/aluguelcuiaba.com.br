@@ -37,7 +37,7 @@ export interface AnuncioItem {
 const STATUS: Record<string, { label: string; cls: string; dot: string }> = {
   ativo:    { label: 'No ar',    cls: 'text-green-700 bg-green-50 ring-green-200',   dot: 'bg-green-500' },
   alugado:  { label: 'Alugado',  cls: 'text-teal-700 bg-teal-50 ring-teal-200',      dot: 'bg-teal-500' },
-  pausado:  { label: 'Pausado',  cls: 'text-gray-600 bg-gray-50 ring-gray-200',      dot: 'bg-gray-400' },
+  pausado:  { label: 'Desativado',  cls: 'text-gray-600 bg-gray-50 ring-gray-200',      dot: 'bg-gray-400' },
   expirado: { label: 'Expirado', cls: 'text-red-700 bg-red-50 ring-red-200',         dot: 'bg-red-500' },
   rascunho: { label: 'Rascunho', cls: 'text-amber-700 bg-amber-50 ring-amber-200',   dot: 'bg-amber-500' },
 }
@@ -93,6 +93,7 @@ export function AnuncioLinha({ imovel, agora, mostrarAnunciante, ehDono }: {
   if (expirado) situacao = { txt: 'Fora do site — renove para voltar', cls: 'text-red-600' }
   else if (expiraEmBreve) situacao = { txt: `Expira em ${dias} dia${dias === 1 ? '' : 's'}`, cls: 'text-amber-600' }
   else if (efetivo === 'ativo') situacao = { txt: `No ar até ${new Date(imovel.expira_em).toLocaleDateString('pt-BR')}`, cls: 'text-gray-400' }
+  else if (efetivo === 'pausado') situacao = { txt: 'Fora do site — reative quando quiser', cls: 'text-gray-500' }
   else if (efetivo === 'alugado' && imovel.data_alugado) {
     const ha = Math.max(0, Math.floor((agora - new Date(imovel.data_alugado).getTime()) / DIA))
     const sai = Math.max(0, 30 - ha)
@@ -200,10 +201,13 @@ export function AnuncioLinha({ imovel, agora, mostrarAnunciante, ehDono }: {
                   <button role="menuitem" type="button" onClick={() => status('alugado')} className={`${itemMenu} text-teal-700`}>
                     <KeyRound size={14} /> Marcar como alugado
                   </button>
-                  <button role="menuitem" type="button" onClick={() => status('pausado')} className={`${itemMenu} text-gray-700`}>
-                    <Pause size={14} /> Pausar anúncio
-                  </button>
                 </>
+              )}
+              {(efetivo === 'ativo' || efetivo === 'alugado') && (
+                <button role="menuitem" type="button" onClick={() => status('pausado')} className={`${itemMenu} text-gray-700`}>
+                  <Pause size={14} />
+                  <span>Desativar<span className="block text-[11px] font-normal text-gray-400">sai do site na hora</span></span>
+                </button>
               )}
               {(efetivo === 'alugado' || efetivo === 'pausado' || efetivo === 'rascunho') && (
                 <button role="menuitem" type="button" onClick={() => status('ativo')} className={`${itemMenu} text-green-700`}>

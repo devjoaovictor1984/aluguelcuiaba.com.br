@@ -25,7 +25,7 @@ const FILTROS = [
   { key: 'todos', label: 'Todos' },
   { key: 'ativo', label: 'Ativos' },
   { key: 'alugado', label: 'Alugados' },
-  { key: 'pausado', label: 'Pausados' },
+  { key: 'pausado', label: 'Desativados' },
   { key: 'expirado', label: 'Expirados' },
   { key: 'rascunho', label: 'Rascunhos' },
 ] as const

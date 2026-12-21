@@ -1,5 +1,6 @@
 'use server'
 
+import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidarImovel } from '../actions'
@@ -39,6 +40,35 @@ async function acessoAnuncio(imovelId: string) {
   return { db: dono ? supabase : createAdminClient(), dono, admin }
 }
 
+/**
+ * Todas as páginas públicas onde o anúncio aparece. A home e a busca saem
+ * pelo `invalidarVitrine`; estas são ISR por caminho (bairro, anunciante,
+ * condomínio: 60 a 300s) e, sem isto, um anúncio desativado continuava
+ * nelas por alguns minutos. Lido antes da mudança: depois de excluir, o
+ * slug já não existe.
+ */
+async function caminhosPublicos(imovelId: string): Promise<string[]> {
+  const { data } = await createAdminClient().from('imoveis')
+    .select('slug, user_id, bairro:bairros(slug), condominio:condominios(slug)')
+    .eq('id', imovelId).maybeSingle()
+  if (!data) return []
+  const bairro = (data.bairro as { slug?: string } | null)?.slug
+  const condominio = (data.condominio as { slug?: string } | null)?.slug
+  return [
+    bairro ? `/imoveis/${bairro}/${data.slug}` : `/imoveis/${data.slug}`,
+    ...(bairro ? [`/imoveis/${bairro}`, `/bairros/${bairro}`] : []),
+    ...(condominio ? [`/condominios/${condominio}`] : []),
+    `/anunciante/${data.user_id}`,
+    '/favoritos',
+    '/',
+  ]
+}
+
+function derrubar(caminhos: string[]) {
+  for (const c of caminhos) revalidatePath(c)
+  revalidatePath('/painel/anuncios')
+}
+
 export async function alterarStatusAnuncio(imovelId: string, status: StatusImovel): Promise<Resultado> {
   if (!STATUS_PERMITIDOS.includes(status)) return { error: 'Status inválido' }
   const acesso = await acessoAnuncio(imovelId)
@@ -50,6 +80,7 @@ export async function alterarStatusAnuncio(imovelId: string, status: StatusImove
 
   const { error } = await acesso.db.from('imoveis').update(patch).eq('id', imovelId)
   if (error) return { error: error.message }
+  derrubar(await caminhosPublicos(imovelId))
   await revalidarImovel(imovelId)
   await invalidarVitrine()
   return { success: true }
@@ -85,6 +116,7 @@ export async function excluirAnuncio(imovelId: string): Promise<Resultado> {
   const { data: origem } = await createAdminClient().from('imoveis')
     .select('user_id, importacao_codigo').eq('id', imovelId).maybeSingle()
 
+  const caminhos = await caminhosPublicos(imovelId)
   await acesso.db.from('fotos').delete().eq('imovel_id', imovelId)
   const { error } = await acesso.db.from('imoveis').delete().eq('id', imovelId)
   if (error) return { error: error.message }
@@ -93,6 +125,7 @@ export async function excluirAnuncio(imovelId: string): Promise<Resultado> {
       .upsert({ user_id: origem.user_id, codigo: origem.importacao_codigo }, { onConflict: 'user_id,codigo' })
       .then(() => {}, () => {})
   }
+  derrubar(caminhos)
   await invalidarVitrine()
   return { success: true }
 }

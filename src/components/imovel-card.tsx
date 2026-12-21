@@ -8,6 +8,8 @@ import { GarantiasIcones } from '@/components/garantias-imovel'
 import { InclusosLinha } from '@/components/inclusos-imovel'
 import type { Imovel } from '@/types'
 
+const APP_URL = process.env.NEXT_PUBLIC_APP_URL || 'https://aluguelcuiaba.com.br'
+
 interface Props {
   imovel: Imovel
 }
@@ -27,7 +29,14 @@ function ehNovo(criadoEm: string): boolean {
 export function ImovelCard({ imovel }: Props) {
   const url = buildImovelUrl(imovel)
   const fotoUrl = imovel.fotos?.find(f => f.principal)?.url || imovel.fotos?.[0]?.url
-  const linkWpp = gerarLinkWhatsApp(imovel.whatsapp, gerarMensagemWhatsApp(imovel.titulo, imovel.bairro?.nome))
+  // A mensagem leva o link do anúncio: quem recebe sabe na hora de qual imóvel se trata.
+  const linkWpp = gerarLinkWhatsApp(
+    imovel.whatsapp,
+    gerarMensagemWhatsApp(imovel.titulo, imovel.bairro?.nome, {
+      preco: imovel.preco,
+      link: `${APP_URL}${url}`,
+    })
+  )
   const alugado = imovel.status === 'alugado'
   const novo = !alugado && ehNovo(imovel.created_at)
 
