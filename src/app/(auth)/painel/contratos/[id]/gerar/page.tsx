@@ -18,6 +18,7 @@ import {
 } from '@/lib/contratos/documento-textos'
 import { rotuloUsuarioAutorizado } from '@/lib/contratos/usuario-autorizado'
 import { nomeDeQuemAssina, papelAssinatura, type Participacao, type TipoPessoaInterveniente } from '@/lib/contratos/intervenientes'
+import { comContatoDoCadastro } from '@/lib/contratos/intervenientes-dados'
 
 export const dynamic = 'force-dynamic'
 
@@ -238,11 +239,13 @@ async function renderizarEditor(contratoId: string) {
   // Intervenientes anuentes: mesmo bloco do PDF, antes das testemunhas.
   const { data: intervenientesAss } = await supabase
     .from('contrato_intervenientes')
-    .select('id, nome, email, tipo_pessoa, representante_nome, participacao, participacao_descricao, assinatura_obrigatoria')
+    .select('id, pessoa_id, nome, email, telefone, tipo_pessoa, representante_nome, participacao, participacao_descricao, assinatura_obrigatoria')
     .eq('contrato_id', contratoId)
     .is('removido_em', null)
     .order('ordem', { ascending: true })
-  const sugestoesIntervenientes = (intervenientesAss ?? []).map(i => {
+  // E-mail em branco no interveniente vem do cadastro do cliente ligado a ele.
+  const intervenientesComContato = await comContatoDoCadastro(supabase, acesso.userId, intervenientesAss ?? [])
+  const sugestoesIntervenientes = intervenientesComContato.map(i => {
     const tipado = {
       ...i, tipo_pessoa: i.tipo_pessoa as TipoPessoaInterveniente, participacao: i.participacao as Participacao,
     }

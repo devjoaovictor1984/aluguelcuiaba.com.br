@@ -19,7 +19,7 @@ import {
   parcelaEmAberto, partilhar, recebimentoPrimeiroAluguel, rotuloParticipacao, soDigitos, validarInterveniente,
   type IntervenienteInput,
 } from '@/lib/contratos/intervenientes'
-import { documentoAtual, situacaoDocumento } from '@/lib/contratos/intervenientes-dados'
+import { comContatoDoCadastro, documentoAtual, situacaoDocumento } from '@/lib/contratos/intervenientes-dados'
 import { carregarRepasses } from '@/lib/contratos/intervenientes-repasses'
 
 type Admin = ReturnType<typeof createAdminClient>
@@ -76,16 +76,16 @@ function revalidar(contratoId: string) {
 /** Acha a pessoa pelo documento ou cria. No cadastro que já existe, só completa o CRECI em branco. */
 async function vincularPessoa(admin: Admin, userId: string, i: IntervenienteInput): Promise<string | null> {
   if (i.pessoa_id) {
-    const { data } = await admin.from('pessoas').select('id, creci, creci_uf')
+    const { data } = await admin.from('pessoas').select('id, creci, creci_uf, email, telefone, whatsapp')
       .eq('id', i.pessoa_id).eq('user_id', userId).maybeSingle()
-    if (data) await completarCreci(admin, userId, data, i)
+    if (data) await completarCadastro(admin, userId, data, i)
     return data?.id ?? null
   }
   if (!i.salvar_no_cadastro) return null
-  const { data: existente } = await admin.from('pessoas').select('id, creci, creci_uf')
+  const { data: existente } = await admin.from('pessoas').select('id, creci, creci_uf, email, telefone, whatsapp')
     .eq('user_id', userId).is('deleted_at', null)
     .in('cpf_cnpj', [i.cpf_cnpj, formatarDocumento(i.cpf_cnpj)]).limit(1).maybeSingle()
-  if (existente) { await completarCreci(admin, userId, existente, i); return existente.id }
+  if (existente) { await completarCadastro(admin, userId, existente, i); return existente.id }
   const { data: nova } = await admin.from('pessoas').insert({
     user_id: userId, tipo: 'outro', nome: i.nome, cpf_cnpj: i.cpf_cnpj, rg: i.rg, nome_fantasia: i.nome_fantasia,
     email: i.email, telefone: i.telefone, whatsapp: i.telefone, creci: i.creci, creci_uf: i.creci_uf,
@@ -93,11 +93,25 @@ async function vincularPessoa(admin: Admin, userId: string, i: IntervenienteInpu
   return nova?.id ?? null
 }
 
-async function completarCreci(
-  admin: Admin, userId: string, p: { id: string; creci: string | null; creci_uf: string | null }, i: IntervenienteInput,
+/** No cadastro que já existe, só preenche o que está em branco: CRECI, e-mail e telefone. */
+async function completarCadastro(
+  admin: Admin, userId: string,
+  p: { id: string; creci: string | null; creci_uf: string | null; email: string | null; telefone: string | null; whatsapp: string | null },
+  i: IntervenienteInput,
 ) {
-  if (!i.creci || (p.creci && (p.creci !== i.creci || p.creci_uf || !i.creci_uf))) return
-  await admin.from('pessoas').update({ creci: i.creci, creci_uf: i.creci_uf }).eq('id', p.id).eq('user_id', userId)
+  const patch: Record<string, string | null> = {}
+  if (i.creci && !(p.creci && (p.creci !== i.creci || p.creci_uf || !i.creci_uf))) {
+    patch.creci = i.creci; patch.creci_uf = i.creci_uf ?? null
+  }
+  if (i.email && !p.email) patch.email = i.email ?? null
+  if (i.telefone && !p.telefone && !p.whatsapp) { patch.telefone = i.telefone ?? null; patch.whatsapp = i.telefone ?? null }
+  if (Object.keys(patch).length) await admin.from('pessoas').update(patch).eq('id', p.id).eq('user_id', userId)
+}
+
+/** O que o interveniente deixou em branco vem do cadastro ligado a ele. */
+async function comContato(admin: Admin, userId: string, i: IntervenienteInput, pessoaId: string | null): Promise<IntervenienteInput> {
+  const [com] = await comContatoDoCadastro(admin, userId, [{ ...i, pessoa_id: pessoaId }])
+  return { ...i, email: com.email, telefone: com.telefone }
 }
 
 function paraLinha(i: IntervenienteInput, pessoaId: string | null, userId: string, autorizadoAntes?: { em: string | null; por: string | null }) {
@@ -151,8 +165,10 @@ export async function dadosPessoaParaInterveniente(pessoaId: string): Promise<{ 
 /** Cadastro completo, com Pix. Só é pedido ao abrir a edição. */
 export async function carregarInterveniente(id: string): Promise<{ error?: string; dados?: IntervenienteInput }> {
   const acesso = await exigirAcessoCRM()
-  const i = await intervenienteDoUsuario(createAdminClient(), id, acesso.userId)
-  if (!i) return { error: 'Interveniente não encontrado.' }
+  const admin = createAdminClient()
+  const achado = await intervenienteDoUsuario(admin, id, acesso.userId)
+  if (!achado) return { error: 'Interveniente não encontrado.' }
+  const [i] = await comContatoDoCadastro(admin, acesso.userId, [achado])
   return {
     dados: {
       id: i.id, pessoa_id: i.pessoa_id, tipo_pessoa: i.tipo_pessoa, nome: i.nome, nome_fantasia: i.nome_fantasia,
@@ -191,7 +207,8 @@ export async function salvarInterveniente(contratoId: string, entrada: Interveni
         ...dadosRepasse(i, terceiro, acesso.userId, autorizacaoAnterior(atual, i)),
         prazo_repasse_dias_uteis: atual.prazo_repasse_dias_uteis,
       } : {}),
-      telefone: i.telefone, email: i.email, observacoes_internas: i.observacoes_internas,
+      ...(await comContato(admin, acesso.userId, i, atual.pessoa_id).then(c => ({ telefone: c.telefone, email: c.email }))),
+      observacoes_internas: i.observacoes_internas,
       updated_at: new Date().toISOString(),
     }).eq('id', atual.id)
     if (error) return { error: erroDoBanco(error) }
@@ -217,7 +234,7 @@ export async function salvarInterveniente(contratoId: string, entrada: Interveni
   }
 
   const pessoaId = await vincularPessoa(admin, acesso.userId, i)
-  const linha = paraLinha(i, pessoaId, acesso.userId, atual ? autorizacaoAnterior(atual, i) : undefined)
+  const linha = paraLinha(await comContato(admin, acesso.userId, i, pessoaId), pessoaId, acesso.userId, atual ? autorizacaoAnterior(atual, i) : undefined)
   const { data: gravado, error } = atual
     ? await admin.from('contrato_intervenientes').update({ ...linha, updated_at: new Date().toISOString() }).eq('id', atual.id).select('id').single()
     : await admin.from('contrato_intervenientes').insert({
@@ -293,7 +310,7 @@ export async function salvarIntervenientesDoNovoContrato(
   const linhas = []
   for (const [ordem, i] of lista.entries()) {
     const pessoaId = await vincularPessoa(admin, acesso.userId, i)
-    linhas.push({ ...paraLinha(i, pessoaId, acesso.userId), user_id: acesso.userId, contrato_id: contratoId, ordem })
+    linhas.push({ ...paraLinha(await comContato(admin, acesso.userId, i, pessoaId), pessoaId, acesso.userId), user_id: acesso.userId, contrato_id: contratoId, ordem })
   }
   const { error } = await admin.from('contrato_intervenientes').insert(linhas)
   if (error) return { error: erroDoBanco(error) }

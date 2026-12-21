@@ -89,3 +89,28 @@ export async function fotografarIntervenientes(
   const { error } = await sb.from('contrato_geracoes').update({ intervenientes_snapshot: doc }).eq('id', geracaoId)
   return error ? falhou : null
 }
+
+type Contato = { email?: string | null; telefone?: string | null }
+
+/**
+ * E-mail e telefone que faltam no interveniente vêm do cadastro do cliente
+ * ligado a ele. O interveniente guarda a própria cópia (pode ter um contato
+ * só deste contrato), mas campo vazio nunca fica vazio se o cadastro tem.
+ * E-mail e telefone não saem no documento: completar não mexe em contrato.
+ */
+export async function comContatoDoCadastro<T extends Contato & { pessoa_id?: string | null }>(
+  sb: SupabaseClient, userId: string, linhas: T[],
+): Promise<T[]> {
+  const ids = [...new Set(linhas.filter(l => l.pessoa_id && (!l.email || !l.telefone)).map(l => l.pessoa_id as string))]
+  if (ids.length === 0) return linhas
+  const { data } = await sb.from('pessoas').select('id, email, telefone, whatsapp')
+    .eq('user_id', userId).in('id', ids)
+  const porId = new Map((data ?? []).map(p => [p.id as string, p]))
+  return linhas.map(l => {
+    const p = l.pessoa_id ? porId.get(l.pessoa_id) : undefined
+    if (!p) return l
+    const email = (p.email ?? '').trim().toLowerCase() || null
+    const telefone = String(p.whatsapp || p.telefone || '').replace(/\D/g, '') || null
+    return { ...l, email: l.email || email, telefone: l.telefone || telefone }
+  })
+}
