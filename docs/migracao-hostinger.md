@@ -156,3 +156,29 @@ pode redirecionar pro www, ou servir os dois.
 Até a troca de DNS, a Vercel não é tocada: voltar é não virar. Depois da
 troca, voltar é repor os nameservers/registros anteriores — **desde que** a
 Vercel esteja ativa de novo (hoje está bloqueada pela cota).
+
+## 9. Virada feita (21/12/2026)
+
+- O site PHP vazio que segurava o domínio na Hostinger passou para o endereço
+  provisório `wise-red-opossum-92.hostingersite.com`, sem ser apagado. As
+  caixas de e-mail continuaram ativas.
+- O Web App passou a ser `aluguelcuiaba.com.br`. O endereço provisório antigo
+  dele deixou de valer.
+- DNS (ainda na Vercel) ganhou só dois registros: `@ A 82.180.134.253` e
+  `www CNAME aluguelcuiaba.com.br`. Eles sobrepõem os ALIAS padrão da Vercel.
+  Nenhum registro de e-mail foi tocado; o MX foi conferido depois da troca.
+  O `*` ainda aponta para a Vercel (subdomínio qualquer não tem uso).
+- Antes da troca, a zona da Vercel foi salva com `vercel dns ls`. Para voltar,
+  basta remover os dois registros novos (`vercel dns rm <id>`).
+- SSL emitido pela Hostinger para apex e www, conferido por fora.
+- `NEXT_PUBLIC_APP_URL` = `https://aluguelcuiaba.com.br`, o mesmo valor que
+  estava na Vercel. Seguem valendo apex e www, sem redirect entre eles, então
+  o webhook da Maximiza em www continua funcionando. Foi preciso **rebuildar**
+  depois da troca: o sitemap e o canonical tinham saído com o endereço
+  provisório.
+- Fuso do cron da Hostinger: **UTC−4**, medido pela última execução de outra
+  tarefa. Os horários da §4 valem assim mesmo.
+- Mais adiante, se quiser, os nameservers podem ir para a Hostinger
+  (`atlas.dns-parking.com` / `hyperion.dns-parking.com`). Antes, a zona dela
+  precisa ter os DKIM b/c, autoconfig, autodiscover, DMARC e os dois TXT de
+  verificação da §5: hoje ela só tem MX (outro, `.com.br`) e SPF.
