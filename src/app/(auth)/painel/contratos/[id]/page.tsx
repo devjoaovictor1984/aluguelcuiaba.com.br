@@ -19,6 +19,7 @@ import { carregarRepasses } from '@/lib/contratos/intervenientes-repasses'
 import type { IntervenienteLinha } from '@/components/crm/intervenientes/lista-intervenientes'
 import { InventarioSecao, type ItemInventario } from './_components/inventario-secao'
 import { ApolicesSecao, type ApoliceRow } from './_components/apolices-secao'
+import { SegurosSecao } from './_components/seguros-secao'
 import { SinistroSecao, type SinistroRow } from './_components/sinistro-secao'
 import { SeguroIncendioAviso } from './_components/seguro-incendio-aviso'
 import { situacaoSeguroIncendio } from '@/lib/crm/seguro-incendio-situacao'
@@ -359,6 +360,8 @@ export default async function ContratoDetalhePage({ params }: { params: Promise<
 
   // Quitação à vista: parcelas em aberto a serem marcadas como pagas de uma vez
   const parcelasAbertas = lista.filter(p => p.status_pagamento !== 'pago')
+  // Coluna do seguro fiança na tabela: só quando alguma parcela cobra seguro.
+  const mostrarColunaSeguro = lista.some(p => Number(p.valor_seguro ?? 0) > 0)
   const valorAbertoTotal = parcelasAbertas.reduce((s, p) => s + Number(p.valor_total ?? 0), 0)
   const dataSugeridaAVista = contrato.data_pagamento_antecipado || new Date().toISOString().slice(0, 10)
 
@@ -590,6 +593,28 @@ export default async function ContratoDetalhePage({ params }: { params: Promise<
 
       <SeguroIncendioAviso contratoId={id} resultado={seguroIncendio} />
 
+      <SegurosSecao
+        contratoId={id}
+        contratoCodigo={contrato.codigo}
+        garantiaTipo={contrato.garantia_tipo}
+        fianca={{
+          valor: Number(contrato.valor_seguro_fianca_mensal ?? 0),
+          seguradora: contrato.seguro_fianca_seguradora ?? null,
+          apolice: contrato.seguro_fianca_apolice ?? null,
+        }}
+        incendio={{
+          valor: contrato.valor_seguro_incendio_anual != null ? Number(contrato.valor_seguro_incendio_anual) : null,
+          data: contrato.seguro_incendio_data ?? null,
+        }}
+        parcelasAbertas={lista
+          .filter(p => p.status_pagamento === 'pendente' || p.status_pagamento === 'atrasado')
+          .map(p => ({
+            numero: p.numero, mes_referencia: p.mes_referencia,
+            valor_seguro: Number(p.valor_seguro ?? 0), seguro_pago: p.status_seguro === 'pago',
+          }))}
+        documento={docInt.trava}
+      />
+
       <ApolicesSecao
         contratoId={id}
         apolices={apolices}
@@ -717,6 +742,7 @@ export default async function ContratoDetalhePage({ params }: { params: Promise<
                 <th className="px-3 py-2">Cód. boleto</th>
                 <th className="px-3 py-2">Vencimento</th>
                 <th className="px-3 py-2 text-right">Boleto</th>
+                {mostrarColunaSeguro && <th className="px-3 py-2 text-right" title="Seguro fiança cobrado dentro do boleto">Seguro fiança</th>}
                 <th className="px-3 py-2 text-right">Comissão</th>
                 <th className="px-3 py-2 text-right">Repasse</th>
                 <th className="px-2 py-2 text-center" title="Pagamento">Pgto</th>
@@ -733,6 +759,7 @@ export default async function ContratoDetalhePage({ params }: { params: Promise<
                   parcela={p as unknown as Parcela}
                   codigoContrato={contrato.codigo}
                   sinistroAberto={sinistroAberto}
+                  mostrarSeguro={mostrarColunaSeguro}
                 />
               ))}
             </tbody>

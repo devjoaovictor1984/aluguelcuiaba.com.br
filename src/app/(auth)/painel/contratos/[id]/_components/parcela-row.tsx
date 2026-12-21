@@ -45,11 +45,13 @@ interface Props {
   codigoContrato: string
   /** Há sinistro aberto no contrato: o modal passa a perguntar quem pagou. */
   sinistroAberto?: boolean
+  /** Contrato com seguro fiança: mostra a coluna do valor do seguro. */
+  mostrarSeguro?: boolean
 }
 
 const HOJE = (): string => new Date().toISOString().slice(0, 10)
 
-export function ParcelaRow({ parcela, codigoContrato, sinistroAberto = false }: Props) {
+export function ParcelaRow({ parcela, codigoContrato, sinistroAberto = false, mostrarSeguro = false }: Props) {
   const router = useRouter()
   const [modalAberto, setModalAberto] = useState(false)
   const [isPending, startTransition] = useTransition()
@@ -133,6 +135,11 @@ export function ParcelaRow({ parcela, codigoContrato, sinistroAberto = false }: 
         <td className={`px-3 py-2 text-right text-xs font-medium ${cancelada ? 'line-through' : ''}`}>
           {formatarBRL(parcela.valor_total)}
         </td>
+        {mostrarSeguro && (
+          <td className={`px-3 py-2 text-right text-xs ${Number(parcela.valor_seguro) > 0 ? 'text-sky-700' : 'text-gray-300'}`}>
+            {Number(parcela.valor_seguro) > 0 ? formatarBRL(parcela.valor_seguro) : '—'}
+          </td>
+        )}
         <td className="px-3 py-2 text-right text-xs text-violet-700">{formatarBRL(parcela.valor_comissao)}</td>
         <td className="px-3 py-2 text-right text-xs text-green-700">{formatarBRL(parcela.valor_repasse_proprietario)}</td>
 
