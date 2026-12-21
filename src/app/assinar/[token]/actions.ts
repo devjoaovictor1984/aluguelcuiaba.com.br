@@ -8,6 +8,7 @@ import { subirSelfieBase64 } from '@/lib/storage/selfies'
 import { garantirCodigoValidacao } from '@/lib/crm/validacao-codigo'
 import { nomeDocumento, type TipoAssinatura } from '@/lib/crm/assinatura-tipos'
 import { processoPodeConcluir } from '@/lib/contratos/intervenientes'
+import { origemPublica } from '@/lib/url-publica'
 
 function hashOtp(code: string): string {
   return createHash('sha256').update(code).digest('hex')
@@ -228,9 +229,7 @@ export async function confirmarAssinatura(token: string, payload: {
     }
 
     // Envia o link de download do contrato assinado pra cada signatário (best-effort)
-    const host = hdrs.get('x-forwarded-host') ?? hdrs.get('host')
-    const proto = hdrs.get('x-forwarded-proto') ?? 'https'
-    const base = host ? `${proto}://${host}` : (process.env.NEXT_PUBLIC_APP_URL ?? '')
+    const base = origemPublica(hdrs)
     const titulo = proc.titulo ?? 'Contrato'
     const doc = nomeDocumento(proc.tipo_contrato)
     const Doc = doc === 'contrato' ? 'Contrato' : 'Termo aditivo'

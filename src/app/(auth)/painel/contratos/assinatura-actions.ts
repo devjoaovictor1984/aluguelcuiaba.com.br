@@ -9,17 +9,14 @@ import { processoUnico, nomeDocumento, type TipoAssinatura } from '@/lib/crm/ass
 import { situacaoAssinaturaDocumento } from '@/lib/crm/assinatura-lock'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fotografarIntervenientes, situacaoDocumento } from '@/lib/contratos/intervenientes-dados'
+import { origemPublica } from '@/lib/url-publica'
 
 function gerarToken(): string {
   return randomBytes(24).toString('base64url')
 }
 
 async function baseUrl(): Promise<string> {
-  const h = await headers()
-  const host = h.get('x-forwarded-host') ?? h.get('host')
-  const proto = h.get('x-forwarded-proto') ?? 'https'
-  if (host) return `${proto}://${host}`
-  return process.env.NEXT_PUBLIC_APP_URL ?? ''
+  return origemPublica(await headers())
 }
 
 function emailConvite(nome: string, papel: string | null, titulo: string, url: string, emitente: string, exigirOtp = true, documento = 'contrato'): string {

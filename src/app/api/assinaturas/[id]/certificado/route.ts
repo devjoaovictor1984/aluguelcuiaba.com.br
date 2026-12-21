@@ -9,6 +9,7 @@ import { garantirCodigoValidacao } from '@/lib/crm/validacao-codigo'
 import { carimbarValidacao } from '@/lib/crm/carimbo-validacao'
 import { PDFDocument } from 'pdf-lib'
 import React from 'react'
+import { origemPublica } from '@/lib/url-publica'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -64,10 +65,8 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (concluido) {
       const codigo = await garantirCodigoValidacao(admin, proc.id, proc.codigo_validacao)
       if (codigo) {
-        const proto = request.headers.get('x-forwarded-proto') ?? 'https'
-        const host = request.headers.get('x-forwarded-host') ?? request.headers.get('host')
         const doc = await PDFDocument.load(saida)
-        await carimbarValidacao(doc, { codigo, urlValidacao: `${proto}://${host}/validar/${codigo}` })
+        await carimbarValidacao(doc, { codigo, urlValidacao: `${origemPublica(request.headers)}/validar/${codigo}` })
         saida = new Uint8Array(await doc.save())
       }
     }

@@ -11,6 +11,7 @@ import { garantirCodigoValidacao } from '@/lib/crm/validacao-codigo'
 import { carimbarValidacao } from '@/lib/crm/carimbo-validacao'
 import { baixarViaFinal, subirViaFinal, caminhoViaFinal } from '@/lib/storage/contratos-assinados'
 import React from 'react'
+import { origemPublica } from '@/lib/url-publica'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
@@ -83,9 +84,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     if (!tokenInterno) return NextResponse.json({ error: 'Sem signatários.' }, { status: 400 })
 
     // Base URL da requisição (mesmo host, evita redirect apex/www)
-    const proto = request.headers.get('x-forwarded-proto') ?? 'https'
-    const host = request.headers.get('x-forwarded-host') ?? request.headers.get('host')
-    const base = `${proto}://${host}`
+    const base = origemPublica(request.headers)
     const pdfPath = rotaPdfDocumento(proc.tipo_contrato as TipoAssinatura, proc.contrato_id, tokenInterno)
 
     const resp = await fetch(`${base}${pdfPath}`, { cache: 'no-store' })

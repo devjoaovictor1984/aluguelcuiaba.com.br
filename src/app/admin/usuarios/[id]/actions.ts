@@ -50,7 +50,7 @@ export async function enviarResetSenhaAdmin(userId: string) {
   if (errUser || !user?.email) return { error: errUser?.message ?? 'Usuário sem email' }
 
   // Dispara o email padrão de reset do Supabase
-  const redirectTo = `${process.env.NEXT_PUBLIC_SITE_URL ?? ''}/redefinir-senha`
+  const redirectTo = `${process.env.NEXT_PUBLIC_APP_URL ?? process.env.NEXT_PUBLIC_SITE_URL ?? ''}/redefinir-senha`
   const { error } = await admin.auth.resetPasswordForEmail(user.email, {
     redirectTo: redirectTo || undefined,
   })
