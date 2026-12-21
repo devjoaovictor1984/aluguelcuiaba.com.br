@@ -1,6 +1,13 @@
 import type { NextConfig } from 'next'
 import { withSentryConfig } from '@sentry/nextjs'
 
+// Build em hospedagem compartilhada (Hostinger, `npm run build:hostinger`).
+// Lá o build roda com limite de processos e de memória: o Turbopack, que por
+// padrão abre processos Node pra rodar loaders (PostCSS, Sentry), morria com
+// "TurbopackInternalError: creating new process". Aqui tudo vira thread, um
+// worker só e teto de memória. Fora dessa variável, nada muda.
+const buildEnxuto = process.env.NEXT_BUILD_ENXUTO === '1'
+
 const nextConfig: NextConfig = {
   experimental: {
     serverActions: {
@@ -8,6 +15,12 @@ const nextConfig: NextConfig = {
       // O default de 1MB derrubava o submit do magic-link.
       bodySizeLimit: '25mb',
     },
+    ...(buildEnxuto && {
+      turbopackPluginRuntimeStrategy: 'workerThreads' as const,
+      turbopackMemoryLimit: 2.5 * 1024 ** 3,
+      workerThreads: true,
+      cpus: 1,
+    }),
   },
   images: {
     // Loader custom: imagens do Supabase são redimensionadas pelo próprio

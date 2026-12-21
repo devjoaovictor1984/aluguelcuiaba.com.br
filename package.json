@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:hostinger": "NEXT_BUILD_ENXUTO=1 next build",
     "start": "next start",
     "lint": "eslint",
     "test": "node --no-warnings --import ./tests/register.mjs --test \"tests/**/*.test.ts\" \"tests/**/*.test.tsx\""
