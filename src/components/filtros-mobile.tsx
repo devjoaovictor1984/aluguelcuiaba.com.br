@@ -5,18 +5,31 @@ import { SlidersHorizontal, X } from 'lucide-react'
 import { FiltrosSidebar } from './filtros-sidebar'
 import type { Bairro } from '@/types'
 
-export function FiltrosMobileDrawer({ count, bairros = [] }: { count?: number; bairros?: Bairro[] }) {
+/** `compacto`: só o ícone, redondo, para ficar ao lado da busca no celular. */
+export function FiltrosMobileDrawer({ count, bairros = [], compacto = false }: { count?: number; bairros?: Bairro[]; compacto?: boolean }) {
   const [open, setOpen] = useState(false)
 
   return (
     <>
-      <button
-        onClick={() => setOpen(true)}
-        className="lg:hidden flex items-center gap-1.5 border border-gray-200 rounded-lg px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-50 transition-colors"
-      >
-        <SlidersHorizontal size={14} />
-        Filtros
-      </button>
+      {compacto ? (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          aria-label="Filtros"
+          className="lg:hidden shrink-0 w-11 h-11 flex items-center justify-center rounded-full border border-gray-200 bg-white text-gray-700 shadow-sm active:scale-95 transition-transform"
+        >
+          <SlidersHorizontal size={18} />
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="lg:hidden flex items-center gap-1.5 border border-gray-200 rounded-lg px-3 py-1.5 text-sm text-gray-600 hover:bg-gray-50 transition-colors"
+        >
+          <SlidersHorizontal size={14} />
+          Filtros
+        </button>
+      )}
 
       {open && (
         <>

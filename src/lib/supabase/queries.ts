@@ -113,7 +113,7 @@ async function buscarImoveis(filtros: FiltrosBusca = {}, pagina = 1, porPagina =
     // Pra filtrar por tipo_anunciante precisamos do inner join — incluímos no select
     const idsSelect = fResolv.tipo_anunciante
       ? '*, perfis!inner(tipo)' // select abrangente; pegamos só id/destaque depois
-      : 'id, destaque'
+      : 'id, destaque, status'
     let idsQuery = supabase
       .from('imoveis')
       .select(idsSelect)
@@ -123,12 +123,16 @@ async function buscarImoveis(filtros: FiltrosBusca = {}, pagina = 1, porPagina =
     const { data: linhas, error: erroIds } = await idsQuery
     if (erroIds || !linhas) return { data: [], count: 0, error: erroIds }
 
-    type Linha = { id: string; destaque: boolean }
+    type Linha = { id: string; destaque: boolean; status: string }
     const seed = seedDoDia()
     const lista = linhas as unknown as Linha[]
-    const destaques = shuffleSeeded(lista.filter(l => l.destaque), seed)
-    const normais = shuffleSeeded(lista.filter(l => !l.destaque), seed + 1)
-    const ordenado = [...destaques, ...normais]
+    // Alugado vai para o fim: fica como prova de que o site aluga, sem
+    // ocupar o topo, que é o lugar de quem ainda está disponível.
+    const disponiveis = lista.filter(l => l.status !== 'alugado')
+    const destaques = shuffleSeeded(disponiveis.filter(l => l.destaque), seed)
+    const normais = shuffleSeeded(disponiveis.filter(l => !l.destaque), seed + 1)
+    const alugados = shuffleSeeded(lista.filter(l => l.status === 'alugado'), seed + 2)
+    const ordenado = [...destaques, ...normais, ...alugados]
     const total = ordenado.length
     const slice = ordenado.slice(offset, offset + porPagina).map(l => l.id)
 

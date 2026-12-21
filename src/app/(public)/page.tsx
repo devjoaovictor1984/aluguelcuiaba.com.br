@@ -10,7 +10,10 @@ import { MapaImoveisWrapper } from '@/components/mapa-imoveis-wrapper'
 import { BuscaBar } from '@/components/busca-bar'
 import { getBairros, getImoveis, getBannersSidebar, getImoveisParaMapa } from '@/lib/supabase/queries'
 import { parseBusca } from '@/lib/parse-busca'
-import { SlidersHorizontal } from 'lucide-react'
+import Link from 'next/link'
+import { SlidersHorizontal, User } from 'lucide-react'
+import { VistaHome } from '@/components/home/vista-home'
+import { AtalhosTipo } from '@/components/home/atalhos-tipo'
 import type { FiltrosBusca, Imovel, TipoImovel, TipoUsuario, OrdenarPor } from '@/types'
 
 interface Props {
@@ -78,124 +81,137 @@ export default async function Home({ searchParams }: Props) {
   // quando nenhum bairro está selecionado. (Mobile mantém o fit-to-pins.)
   const focusCenterDesktop = focusCenter ?? { lat: -15.5989, lng: -56.0949, zoom: 13 }
 
-  const totalStr = count != null
-    ? `${count} imóv${count === 1 ? 'el' : 'eis'} encontrado${count === 1 ? '' : 's'}`
-    : 'Carregando...'
+  const total = count ?? 0
+  const pins = (pinsMapa ?? []) as unknown as Parameters<typeof MapaImoveisWrapper>[0]['imoveis']
+  const temMapa = pins.length > 0 || !!focusCenter
+  const semLocalizacao = count != null && (pinsMapa?.length ?? 0) < count ? count - (pinsMapa?.length ?? 0) : 0
 
-  const pinsMobile = (pinsMapa ?? []) as unknown as Parameters<typeof MapaImoveisWrapper>[0]['imoveis']
+  const lista = imoveis && imoveis.length > 0 ? (
+    <ImoveisLista
+      key={JSON.stringify(filtros)}
+      initialItems={imoveis as Imovel[]}
+      total={count ?? imoveis.length}
+      filtros={filtros}
+    />
+  ) : (
+    <div className="text-center py-16 px-6 rounded-3xl bg-gray-50">
+      <SlidersHorizontal size={28} className="mx-auto mb-3 text-gray-300" />
+      <p className="text-base font-semibold text-gray-800">Nenhum imóvel com esses filtros</p>
+      <p className="mt-1 text-sm text-gray-500">Tire algum filtro ou veja tudo o que está disponível.</p>
+      <Link href="/" className="inline-flex items-center justify-center mt-5 h-11 px-6 rounded-full bg-gray-900 text-white text-sm font-semibold">
+        Ver todos os imóveis
+      </Link>
+    </div>
+  )
 
   return (
     <>
       <Navbar />
 
-      {/* MOBILE: hero mapa edge-to-edge (60vh) */}
-      {(pinsMobile.length > 0 || focusCenter) && (
-        <section className="md:hidden">
-          <MapaImoveisWrapper
-            key={`mobile-${filtros.bairro_slug ?? 'todos'}`}
-            imoveis={pinsMobile}
-            focusCenter={focusCenter}
-            containerClassName="h-[60vh] w-full relative z-0"
-          />
+      {/* CELULAR: marca discreta no topo, respeitando o recorte da tela do iPhone. */}
+      <header className="md:hidden flex items-center justify-between px-4 pt-[max(env(safe-area-inset-top),14px)] pb-1">
+        <Link href="/" className="text-[17px] font-extrabold tracking-tight" aria-label="AluguelCuiabá, início">
+          <span className="text-violet-700">Aluguel</span><span className="text-orange-500">Cuiabá</span>
+        </Link>
+        <Link href="/painel" aria-label="Minha conta" className="w-11 h-11 -mr-2 flex items-center justify-center rounded-full text-gray-600 active:bg-gray-100">
+          <User size={21} />
+        </Link>
+      </header>
+
+      {/* Título grande (iOS "large title") e a promessa em uma linha. */}
+      <section className="max-w-[1800px] mx-auto px-4 lg:px-6 pt-1 md:pt-8 pb-3 md:pb-5">
+        <h1 className="text-[28px] leading-[1.1] md:text-[40px] font-bold tracking-tight text-gray-900">
+          Imóveis para alugar em Cuiabá
+        </h1>
+        <p className="mt-1.5 text-[15px] md:text-base text-gray-500">
+          {total} {total === 1 ? 'imóvel' : 'imóveis'} · fale direto com o anunciante<span className="hidden sm:inline"> pelo WhatsApp</span>
+        </p>
+      </section>
+
+      {/* CELULAR: busca e filtros sempre à mão, grudados no topo ao rolar. */}
+      <div className="md:hidden sticky top-0 z-30 bg-white/85 backdrop-blur-xl border-b border-gray-100/80">
+        <div className="flex items-center gap-2 px-4 py-2">
+          <BuscaBar inicial={p.busca ?? ''} compacto />
+          <FiltrosMobileDrawer count={total} bairros={bairros} compacto />
+        </div>
+      </div>
+
+      <div className="max-w-[1800px] mx-auto px-4 lg:px-6 pt-3 pb-4 md:pb-6">
+        <AtalhosTipo />
+      </div>
+
+      {/* DESKTOP: mapa no topo, mais baixo que antes, para os imóveis
+          aparecerem sem rolar. O MapaImoveisWrapper só monta o Leaflet quando
+          o container está visível (no celular, hidden: nunca monta). */}
+      {temMapa && (
+        <section className="hidden md:block max-w-[1800px] mx-auto px-6">
+          <div className="rounded-3xl overflow-hidden ring-1 ring-black/5">
+            <MapaImoveisWrapper
+              key={`desktop-${filtros.bairro_slug ?? 'todos'}`}
+              imoveis={pins}
+              focusCenter={focusCenterDesktop}
+              containerClassName="h-[clamp(320px,42vh,480px)] w-full relative z-0"
+            />
+          </div>
+          <div className="flex items-center justify-between mt-2 text-xs text-gray-400">
+            <span>Arraste e dê zoom no mapa para ver só os imóveis da área.</span>
+            {semLocalizacao > 0 && <span>{semLocalizacao} sem localização aparecem só na lista</span>}
+          </div>
         </section>
       )}
 
-      {/* MOBILE: título + busca (abaixo do mapa) */}
-      <div className="md:hidden bg-white px-4 py-4 border-b border-gray-100">
-        <h1 className="text-lg font-bold text-gray-900 leading-tight">
-          Imóveis para alugar em Cuiabá/MT
-        </h1>
-        <p className="text-xs text-gray-500 mt-0.5 mb-3">{totalStr}</p>
-        <BuscaBar inicial={p.busca ?? ''} />
-      </div>
+      {/* CELULAR: lista primeiro, mapa a um toque. */}
+      <VistaHome
+        total={total}
+        mapa={temMapa ? (
+          <MapaImoveisWrapper
+            key={`mobile-${filtros.bairro_slug ?? 'todos'}`}
+            imoveis={pins}
+            focusCenter={focusCenter}
+            containerClassName="h-[62dvh] w-full relative z-0"
+          />
+        ) : (
+          <p className="px-4 py-10 text-center text-sm text-gray-500">Nenhum imóvel com localização para mostrar no mapa.</p>
+        )}
+      >
+        <div className="max-w-[1800px] mx-auto px-4 lg:px-6 py-2 md:py-8">
+          <div className="flex gap-8 items-start">
+            {/* Filtros fixos ao lado, só no desktop largo */}
+            <aside className="hidden lg:block w-[260px] shrink-0 space-y-6 sticky top-28">
+              <Suspense fallback={<SidebarSkeleton />}>
+                <FiltrosSidebar bairros={bairros} />
+              </Suspense>
+              {banners && banners.length > 0 && <BannerSidebar banners={banners} />}
+            </aside>
 
-      {/* DESKTOP: mapa hero edge-to-edge (substitui a antiga faixa de busca).
-          A busca por palavras foi removida do desktop por enquanto.
-          SEO: o H1 semântico segue no bloco mobile acima (mobile-first). */}
-      {/* Mapa hero do desktop. O MapaImoveisWrapper só monta o Leaflet quando
-          o container intersecta a viewport — como aqui é hidden md:block,
-          no mobile (display:none) ele nunca monta (sem o crash do Leaflet em
-          container zero) e a altura fica reservada (sem CLS). */}
-      <section className="hidden md:block">
-        <MapaImoveisWrapper
-          key={`desktop-${filtros.bairro_slug ?? 'todos'}`}
-          imoveis={pinsMobile}
-          focusCenter={focusCenterDesktop}
-          containerClassName="h-[55vh] w-full relative z-0"
-        />
-        <div className="max-w-[1800px] mx-auto px-6 flex items-center justify-between mt-1.5 text-[11px] text-gray-400">
-          <span>Arraste e dê zoom no mapa para filtrar os imóveis pela área visível.</span>
-          {count != null && (pinsMapa?.length ?? 0) < count && (
-            <span className="text-amber-600">
-              {count - (pinsMapa?.length ?? 0)} sem localização (só na lista)
-            </span>
-          )}
-        </div>
-      </section>
-
-      {/* Layout principal (padding do bottom-nav já vem do layout do grupo) */}
-      <div className="max-w-[1800px] mx-auto px-4 lg:px-6 py-6">
-        <div className="flex gap-6 items-start">
-
-          {/* Sidebar — só desktop */}
-          <aside className="hidden lg:block w-[252px] shrink-0 space-y-6">
-            <Suspense fallback={<SidebarSkeleton />}>
-              <FiltrosSidebar bairros={bairros ?? []} />
-            </Suspense>
-            {banners && banners.length > 0 && (
-              <BannerSidebar banners={banners} />
-            )}
-          </aside>
-
-          {/* Conteúdo */}
-          <div className="flex-1 min-w-0">
-
-            <div className="flex items-center justify-between mb-5 gap-3">
-              <p className="text-sm text-gray-500 shrink-0">
-                <span className="font-semibold text-gray-800">{count ?? 0}</span> imóveis
-              </p>
-              <FiltrosMobileDrawer count={count ?? 0} bairros={bairros ?? []} />
-            </div>
-
-            {imoveis && imoveis.length > 0 ? (
-              <ImoveisLista
-                key={JSON.stringify(filtros)}
-                initialItems={imoveis as Imovel[]}
-                total={count ?? imoveis.length}
-                filtros={filtros}
-              />
-            ) : (
-              <div className="text-center py-20 border-2 border-dashed border-gray-200 rounded-xl">
-                <SlidersHorizontal size={32} className="mx-auto mb-3 text-gray-300" />
-                <p className="text-base font-medium text-gray-700">Nenhum imóvel encontrado</p>
-                <p className="mt-1 text-sm text-gray-400">Tente ajustar ou remover alguns filtros</p>
-                <a
-                  href="/"
-                  className="inline-block mt-4 bg-violet-700 text-white px-5 py-2 rounded-lg text-sm hover:bg-violet-800 transition-colors"
-                >
-                  Ver todos os imóveis
-                </a>
+            <div className="flex-1 min-w-0">
+              <div className="hidden md:flex items-center justify-between mb-5 gap-3">
+                <p className="text-sm text-gray-500">
+                  <span className="font-semibold text-gray-900">{total}</span> {total === 1 ? 'imóvel' : 'imóveis'}
+                </p>
+                <FiltrosMobileDrawer count={total} bairros={bairros} />
               </div>
-            )}
 
-            {/* CTA anunciar */}
-            {!Object.values(filtros).some(Boolean) && (
-              <div className="mt-10 bg-violet-50 border border-violet-100 rounded-xl p-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div>
-                  <p className="font-semibold text-violet-900">Tem um imóvel para alugar?</p>
-                  <p className="text-sm text-violet-600 mt-0.5">Anuncie gratuitamente e receba contatos direto pelo WhatsApp</p>
+              {lista}
+
+              {!Object.values(filtros).some(Boolean) && (
+                <div className="mt-14 rounded-3xl bg-gray-50 p-6 sm:p-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div>
+                    <p className="text-lg font-bold text-gray-900">Tem um imóvel para alugar?</p>
+                    <p className="text-sm text-gray-500 mt-1">Anuncie grátis e receba os contatos direto no seu WhatsApp.</p>
+                  </div>
+                  <Link
+                    href="/painel/anuncios/novo"
+                    className="shrink-0 inline-flex items-center justify-center h-11 px-6 rounded-full bg-violet-700 hover:bg-violet-800 text-white text-sm font-semibold transition-colors"
+                  >
+                    Anunciar grátis
+                  </Link>
                 </div>
-                <a
-                  href="/painel/anuncios/novo"
-                  className="shrink-0 bg-violet-700 text-white px-5 py-2.5 rounded-lg text-sm font-medium hover:bg-violet-800 transition-colors"
-                >
-                  Anunciar grátis
-                </a>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      </VistaHome>
 
       <Footer />
     </>

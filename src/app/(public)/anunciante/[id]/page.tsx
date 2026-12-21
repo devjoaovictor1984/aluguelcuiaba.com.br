@@ -109,7 +109,7 @@ export default async function AnunciantePage({ params }: Props) {
             <h2 className="text-base font-semibold text-gray-900 mb-4">
               Imóveis de {nome}
             </h2>
-            <div className="grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-9">
               {lista.map(im => (
                 <ImovelCard key={im.id} imovel={im as Imovel} />
               ))}

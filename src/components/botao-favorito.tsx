@@ -13,14 +13,14 @@ export function BotaoFavorito({ imovelId }: { imovelId: string }) {
   return (
     <button
       onClick={e => { e.preventDefault(); e.stopPropagation(); toggle(imovelId) }}
-      className={`absolute bottom-2 right-2 w-8 h-8 flex items-center justify-center rounded-full shadow-sm transition-all active:scale-90 ${
+      className={`absolute top-2 right-2 z-10 w-10 h-10 flex items-center justify-center rounded-full shadow-sm backdrop-blur-sm transition-all active:scale-90 ${
         ativo
           ? 'bg-white text-red-500'
           : 'bg-white/80 text-gray-400 hover:text-red-400 hover:bg-white'
       }`}
       aria-label={ativo ? 'Remover dos favoritos' : 'Salvar nos favoritos'}
     >
-      <Heart size={15} fill={ativo ? 'currentColor' : 'none'} strokeWidth={2} />
+      <Heart size={18} fill={ativo ? 'currentColor' : 'none'} strokeWidth={2} />
     </button>
   )
 }

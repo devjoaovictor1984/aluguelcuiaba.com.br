@@ -32,7 +32,7 @@ export function FavoritosContent() {
 
   if (!mounted || loading) {
     return (
-      <div className="grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-9">
         {[...Array(4)].map((_, i) => (
           <div key={i} className="bg-gray-100 rounded-xl h-64 animate-pulse" />
         ))}
@@ -76,7 +76,7 @@ export function FavoritosContent() {
         </button>
       </div>
 
-      <div className="grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-x-5 gap-y-9">
         {imoveis.map(imovel => (
           <ImovelCard key={imovel.id} imovel={imovel} />
         ))}
