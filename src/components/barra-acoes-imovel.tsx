@@ -49,28 +49,46 @@ export function BarraAcoesImovel({ imovel }: { imovel: Imovel }) {
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank')
   }
 
+  const alugado = imovel.status === 'alugado'
+
   return (
     <div
-      className="fixed bottom-0 left-0 right-0 z-40 lg:hidden bg-white/95 backdrop-blur-sm border-t border-gray-200 flex gap-2.5 px-4 pt-3"
-      style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}
+      className="fixed bottom-0 left-0 right-0 z-40 lg:hidden bg-white/85 backdrop-blur-xl border-t border-gray-200/70 flex items-center gap-3 px-4 pt-2.5"
+      style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom))' }}
     >
-      <a
-        href={linkWpp}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="flex-1 flex items-center justify-center gap-2 bg-green-600 hover:bg-green-700 active:bg-green-800 text-white font-bold py-4 rounded-2xl text-base transition-colors"
-      >
-        {WPP_ICON}
-        Falar pelo WhatsApp
-      </a>
+      <div className="min-w-0 shrink-0">
+        <p className={`text-[17px] font-bold leading-tight tabular-nums ${alugado ? 'text-gray-400 line-through' : 'text-gray-900'}`}>
+          {formatarPreco(imovel.preco)}
+        </p>
+        <p className="text-[11px] text-gray-500 leading-tight">{alugado ? 'já alugado' : 'por mês'}</p>
+      </div>
+
+      {alugado ? (
+        <a
+          href={imovel.bairro?.slug ? `/bairros/${imovel.bairro.slug}` : '/'}
+          className="flex-1 h-12 flex items-center justify-center rounded-full bg-gray-900 text-white text-[15px] font-semibold active:scale-[0.98] transition-transform"
+        >
+          Ver parecidos
+        </a>
+      ) : (
+        <a
+          href={linkWpp}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex-1 h-12 flex items-center justify-center gap-2 rounded-full bg-green-600 active:bg-green-700 text-white text-[15px] font-semibold active:scale-[0.98] transition-transform"
+        >
+          {WPP_ICON}
+          WhatsApp
+        </a>
+      )}
 
       <button
+        type="button"
         onClick={compartilharWhatsApp}
-        className="w-16 flex flex-col items-center justify-center gap-0.5 border-2 border-gray-200 rounded-2xl text-gray-500 hover:border-green-400 hover:text-green-600 active:bg-gray-50 transition-colors"
-        aria-label="Compartilhar no WhatsApp"
+        className="shrink-0 w-12 h-12 flex items-center justify-center rounded-full bg-gray-100 text-gray-700 active:bg-gray-200 transition-colors"
+        aria-label="Enviar este imóvel para alguém"
       >
         {SHARE_ICON}
-        <span className="text-[10px] font-medium">Enviar</span>
       </button>
     </div>
   )

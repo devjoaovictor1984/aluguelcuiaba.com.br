@@ -18,7 +18,7 @@ import { GarantiasChips } from '@/components/garantias-imovel'
 import { InclusosChips } from '@/components/inclusos-imovel'
 import {
   MapPin, BedDouble, Bath, Car, Maximize2,
-  PawPrint, Sofa, ChevronRight, CalendarClock, Eye, Ban,
+  PawPrint, Sofa, ChevronRight, CalendarClock, Ban,
 } from 'lucide-react'
 import type { Imovel } from '@/types'
 import { AvisarAlugado } from '@/components/avisar-alugado'
@@ -55,6 +55,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     path: buildImovelUrl(data as Imovel),
     image: fotoUrl,
   })
+}
+
+function diasAte(data: string): number {
+  return Math.ceil((new Date(data).getTime() - Date.now()) / 86_400_000)
 }
 
 export default async function ImovelPage({ params }: Props) {
@@ -108,9 +112,7 @@ export default async function ImovelPage({ params }: Props) {
   ].filter(Boolean).join('\n')
   const linkCompartilhar = `https://wa.me/?text=${encodeURIComponent(msgCompartilhar)}`
 
-  const diasExpira = Math.ceil(
-    (new Date(imovel.expira_em).getTime() - Date.now()) / 86_400_000
-  )
+  const diasExpira = diasAte(imovel.expira_em)
 
   return (
     <>
@@ -145,31 +147,19 @@ export default async function ImovelPage({ params }: Props) {
           antigo ou busca. Sem a tarja, a pessoa lê o anúncio inteiro, manda
           mensagem e só então descobre. Na listagem o card já avisa; aqui
           não avisava nada. */}
-      {imovel.status === 'alugado' && (
-        <div className="bg-red-600 text-white">
-          <div className="max-w-5xl mx-auto px-4 py-2.5 flex items-center justify-center gap-2 text-sm font-bold uppercase tracking-wide">
-            <Ban size={16} className="shrink-0" aria-hidden />
-            Imóvel alugado
-          </div>
+      <div className={`relative max-w-5xl mx-auto lg:px-4 lg:pt-6 ${imovel.status === 'alugado' ? '[&_img]:grayscale-[60%]' : ''}`}>
+        <div className="lg:rounded-3xl lg:overflow-hidden">
+          <GaleriaFotos fotos={imovel.fotos ?? []} titulo={imovel.titulo} />
         </div>
-      )}
-
-      <div className="relative">
-        <GaleriaFotos fotos={imovel.fotos ?? []} titulo={imovel.titulo} />
         {imovel.status === 'alugado' && (
-          <>
-            <div className="absolute inset-0 bg-black/25 pointer-events-none z-10" />
-            <div className="absolute top-0 right-0 w-40 h-40 overflow-hidden pointer-events-none z-20">
-              <div className="absolute top-[34px] -right-[44px] w-52 rotate-45 bg-red-600 text-white text-center py-1.5 text-xs font-extrabold uppercase tracking-widest shadow-lg ring-1 ring-red-900/30">
-                Alugado
-              </div>
-            </div>
-          </>
+          <span className="absolute top-3 right-3 lg:top-9 lg:right-7 z-20 pointer-events-none inline-flex items-center gap-1.5 rounded-full bg-gray-900/85 backdrop-blur-sm text-white text-xs font-semibold px-3 py-1.5">
+            <Ban size={13} aria-hidden /> Alugado
+          </span>
         )}
       </div>
 
       <div className="max-w-5xl mx-auto px-4 pb-32 lg:pb-16">
-        <div className="lg:grid lg:grid-cols-5 lg:gap-10 lg:mt-8">
+        <div className="lg:grid lg:grid-cols-5 lg:gap-10 lg:mt-6">
 
           <article className="lg:col-span-3 min-w-0">
 
@@ -187,8 +177,33 @@ export default async function ImovelPage({ params }: Props) {
               <span className="text-gray-500 truncate max-w-[180px]">{imovel.titulo}</span>
             </nav>
 
+            {imovel.status === 'alugado' && (
+              <div className="mb-5 rounded-2xl bg-gray-100 px-4 py-3.5 text-sm text-gray-700">
+                <p className="font-semibold text-gray-900">Este imóvel já foi alugado</p>
+                <p className="mt-0.5">O anúncio fica no ar por alguns dias. Veja os disponíveis{imovel.bairro ? ` no ${imovel.bairro.nome}` : ''} logo abaixo.</p>
+              </div>
+            )}
+
             <header>
-              <div className="flex items-baseline gap-2 flex-wrap">
+              <h1 className="text-[24px] sm:text-[28px] font-bold tracking-tight text-gray-900 leading-[1.15]">
+                {imovel.titulo}
+              </h1>
+
+              <a
+                href={mapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-start gap-1.5 text-[15px] text-gray-500 hover:text-violet-600 mt-2 transition-colors"
+              >
+                <MapPin size={15} className="shrink-0 mt-[3px]" />
+                <span>
+                  {[imovel.bairro?.nome, imovel.condominio?.nome, imovel.endereco_resumido]
+                    .filter(Boolean).join(' · ')}
+                </span>
+              </a>
+
+              {/* No desktop o preço e os selos ficam na caixa ao lado; aqui só no celular. */}
+              <div className="lg:hidden flex items-baseline gap-2 flex-wrap mt-4">
                 <PrecoImovel
                   preco={imovel.preco}
                   precoAntigo={imovel.preco_antigo}
@@ -206,46 +221,17 @@ export default async function ImovelPage({ params }: Props) {
               {/* Logo abaixo do preço: quem procura decide a visita por aqui.
                   Primeiro o que já está dentro do valor, depois o que vai
                   precisar apresentar pra alugar. */}
-              <InclusosChips imovel={imovel} className="mt-2.5" />
-              <GarantiasChips imovel={imovel} className="mt-1.5" />
-
-              <h1 className="text-xl font-bold text-gray-900 mt-3 leading-snug">
-                {imovel.titulo}
-              </h1>
-
-              <a
-                href={mapsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-sm text-gray-500 hover:text-violet-600 mt-2 transition-colors"
-              >
-                <MapPin size={13} className="shrink-0" />
-                {[imovel.bairro?.nome, imovel.condominio?.nome, imovel.endereco_resumido]
-                  .filter(Boolean).join(' · ')}
-              </a>
-
-              {imovel.visualizacoes > 0 && (
-                <p className="flex items-center gap-1 text-xs text-gray-400 mt-1.5">
-                  <Eye size={12} />
-                  {imovel.visualizacoes.toLocaleString('pt-BR')} visualização{imovel.visualizacoes !== 1 ? 'ões' : ''}
-                </p>
-              )}
+              <InclusosChips imovel={imovel} className="mt-3 lg:hidden" />
+              <GarantiasChips imovel={imovel} className="mt-1.5 lg:hidden" />
             </header>
 
-            <div className="flex flex-wrap gap-2 mt-5">
-              {imovel.quartos > 0 && (
-                <Chip icon={<BedDouble size={15} />} label={`${imovel.quartos} ${labelComodo(imovel.tipo, imovel.quartos)}`} />
-              )}
-              {imovel.banheiros > 0 && (
-                <Chip icon={<Bath size={15} />} label={`${imovel.banheiros} banheiro${imovel.banheiros > 1 ? 's' : ''}`} />
-              )}
-              {imovel.vagas > 0 && (
-                <Chip icon={<Car size={15} />} label={`${imovel.vagas} vaga${imovel.vagas > 1 ? 's' : ''}`} />
-              )}
-              {imovel.area_m2 && (
-                <Chip icon={<Maximize2 size={15} />} label={`${imovel.area_m2} m²`} />
-              )}
-            </div>
+            {/* Os números que decidem, lado a lado, como as especificações de um iPhone. */}
+            <dl className="grid grid-cols-4 mt-6 rounded-2xl bg-gray-50 divide-x divide-gray-200/70 py-3.5">
+              <Fato icon={<BedDouble size={20} />} valor={imovel.quartos} rotulo={imovel.tipo === 'comercial' ? (imovel.quartos === 1 ? 'sala' : 'salas') : imovel.quartos === 1 ? 'quarto' : 'quartos'} />
+              <Fato icon={<Bath size={20} />} valor={imovel.banheiros} rotulo={imovel.banheiros === 1 ? 'banheiro' : 'banheiros'} />
+              <Fato icon={<Car size={20} />} valor={imovel.vagas} rotulo={imovel.vagas === 1 ? 'vaga' : 'vagas'} />
+              <Fato icon={<Maximize2 size={20} />} valor={imovel.area_m2 ?? 0} rotulo="m²" />
+            </dl>
 
             {(imovel.aceita_pets || imovel.mobiliado || imovel.semimobiliado) && (
               <div className="flex gap-2 mt-3 flex-wrap">
@@ -266,14 +252,14 @@ export default async function ImovelPage({ params }: Props) {
             {imovel.descricao && (
               <>
                 <section aria-label="Descrição">
-                  <h2 className="font-semibold text-gray-900 mb-2">Descrição</h2>
+                  <h2 className="text-lg font-bold text-gray-900 mb-2">Descrição</h2>
                   {imovel.descricao.trimStart().startsWith('<') ? (
                     <div
-                      className="text-gray-600 text-sm leading-relaxed ProseMirror"
+                      className="text-gray-700 text-[15px] leading-relaxed ProseMirror"
                       dangerouslySetInnerHTML={{ __html: sanitizeHtmlContent(imovel.descricao) }}
                     />
                   ) : (
-                    <p className="text-gray-600 text-sm leading-relaxed whitespace-pre-line">
+                    <p className="text-gray-700 text-[15px] leading-relaxed whitespace-pre-line">
                       {imovel.descricao}
                     </p>
                   )}
@@ -283,36 +269,36 @@ export default async function ImovelPage({ params }: Props) {
             )}
 
             <section aria-label="Detalhes do imóvel">
-              <h2 className="font-semibold text-gray-900 mb-3">Detalhes</h2>
-              <dl className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <h2 className="text-lg font-bold text-gray-900 mb-3">Detalhes</h2>
+              <dl className="rounded-2xl bg-gray-50 divide-y divide-gray-200/70 px-4">
                 <DetalheItem label="Tipo" value={tipoLabel[imovel.tipo] ?? imovel.tipo} />
-                {imovel.area_m2 && <DetalheItem label="Área" value={`${imovel.area_m2} m²`} />}
-                {imovel.quartos > 0 && <DetalheItem label={imovel.tipo === 'comercial' ? 'Salas' : 'Quartos'} value={String(imovel.quartos)} />}
-                {imovel.banheiros > 0 && <DetalheItem label="Banheiros" value={String(imovel.banheiros)} />}
-                {imovel.vagas > 0 && <DetalheItem label="Vagas" value={String(imovel.vagas)} />}
+                <DetalheItem label="Aluguel" value={`${formatarPreco(imovel.preco)}/mês`} />
                 {imovel.taxa_condominio && (
                   <DetalheItem label="Condomínio" value={`${formatarPreco(imovel.taxa_condominio)}/mês`} />
                 )}
                 {imovel.iptu && (
                   <DetalheItem label="IPTU" value={`${formatarPreco(imovel.iptu)}/ano`} />
                 )}
-                <DetalheItem label="Pets" value={imovel.aceita_pets ? 'Sim ✓' : 'Não'} />
+                <DetalheItem label="Aceita pets" value={imovel.aceita_pets ? 'Sim' : 'Não'} />
                 <DetalheItem
-                  label="Mobiliado"
-                  value={imovel.mobiliado ? 'Sim ✓' : imovel.semimobiliado ? 'Semi ✓' : 'Não'}
+                  label="Mobília"
+                  value={imovel.mobiliado ? 'Mobiliado' : imovel.semimobiliado ? 'Semimobiliado' : 'Sem mobília'}
                 />
+                {imovel.visualizacoes > 0 && (
+                  <DetalheItem label="Visto por" value={`${imovel.visualizacoes.toLocaleString('pt-BR')} ${imovel.visualizacoes === 1 ? 'pessoa' : 'pessoas'}`} />
+                )}
               </dl>
             </section>
 
             <Divider />
 
             <section aria-label="Localização">
-              <h2 className="font-semibold text-gray-900 mb-3">Localização</h2>
+              <h2 className="text-lg font-bold text-gray-900 mb-3">Localização</h2>
               <a
                 href={mapsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between w-full bg-gray-50 hover:bg-violet-50 border border-gray-200 hover:border-violet-200 rounded-2xl p-4 transition-colors group active:scale-[0.98]"
+                className="flex items-center justify-between gap-3 w-full bg-gray-50 hover:bg-violet-50 rounded-2xl p-4 transition-colors group active:scale-[0.98]"
               >
                 <div className="flex items-center gap-3">
                   <div className="w-11 h-11 bg-violet-100 group-hover:bg-violet-200 rounded-full flex items-center justify-center transition-colors shrink-0">
@@ -342,7 +328,7 @@ export default async function ImovelPage({ params }: Props) {
                 <Divider />
                 <section aria-label="Imóveis similares">
                   <div className="flex items-center justify-between mb-4">
-                    <h2 className="font-semibold text-gray-900">Mais no bairro</h2>
+                    <h2 className="text-lg font-bold text-gray-900">{imovel.status === 'alugado' ? 'Disponíveis no bairro' : 'Mais no bairro'}</h2>
                     {imovel.bairro && (
                       <Link
                         href={`/bairros/${imovel.bairro.slug}`}
@@ -354,7 +340,7 @@ export default async function ImovelPage({ params }: Props) {
                   </div>
                   <div className="flex gap-3 overflow-x-auto scroll-hide pb-1 -mx-4 px-4 snap-x snap-mandatory sm:grid sm:grid-cols-2 sm:overflow-visible sm:mx-0 sm:px-0">
                     {similares.slice(0, 4).map(s => (
-                      <div key={s.id} className="snap-start shrink-0 w-[265px] sm:w-auto">
+                      <div key={s.id} className="snap-start shrink-0 w-[78%] sm:w-auto">
                         <ImovelCard imovel={s as Imovel} />
                       </div>
                     ))}
@@ -367,8 +353,8 @@ export default async function ImovelPage({ params }: Props) {
               <>
                 <Divider />
                 <section aria-label="Observações">
-                  <h2 className="font-semibold text-gray-900 mb-2">Observações</h2>
-                  <p className="text-gray-600 text-sm leading-relaxed whitespace-pre-line">
+                  <h2 className="text-lg font-bold text-gray-900 mb-2">Observações</h2>
+                  <p className="text-gray-700 text-[15px] leading-relaxed whitespace-pre-line">
                     {(imovel as unknown as Record<string, unknown>).observacoes as string}
                   </p>
                 </section>
@@ -405,21 +391,22 @@ export default async function ImovelPage({ params }: Props) {
   )
 }
 
-function Chip({ icon, label }: { icon: React.ReactNode; label: string }) {
+function Fato({ icon, valor, rotulo }: { icon: React.ReactNode; valor: number; rotulo: string }) {
   return (
-    <div className="flex items-center gap-1.5 bg-gray-50 border border-gray-200 rounded-full px-3 py-2 text-sm text-gray-700 font-medium">
-      <span className="text-gray-400">{icon}</span>
-      {label}
+    <div className="flex flex-col items-center text-center px-1">
+      <span className="text-gray-400" aria-hidden>{icon}</span>
+      <dd className="mt-1 text-[17px] font-bold text-gray-900 tabular-nums">{valor > 0 ? valor : '—'}</dd>
+      <dt className="text-[11px] text-gray-500">{rotulo}</dt>
     </div>
   )
 }
 
 function Badge({ color, icon, label }: { color: 'green' | 'violet'; icon: React.ReactNode; label: string }) {
   const cls = color === 'green'
-    ? 'bg-green-50 text-green-700 border-green-100'
-    : 'bg-violet-50 text-violet-700 border-violet-100'
+    ? 'bg-green-50 text-green-700'
+    : 'bg-violet-50 text-violet-700'
   return (
-    <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border ${cls}`}>
+    <span className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full ${cls}`}>
       {icon}{label}
     </span>
   )
@@ -427,15 +414,15 @@ function Badge({ color, icon, label }: { color: 'green' | 'violet'; icon: React.
 
 function DetalheItem({ label, value }: { label: string; value: string }) {
   return (
-    <div className="bg-gray-50 rounded-xl px-3 py-3 border border-gray-100">
-      <dt className="text-[11px] text-gray-400 uppercase tracking-wide mb-0.5">{label}</dt>
-      <dd className="text-sm font-semibold text-gray-800">{value}</dd>
+    <div className="flex items-center justify-between gap-4 py-3 text-[15px]">
+      <dt className="text-gray-500">{label}</dt>
+      <dd className="font-medium text-gray-900 text-right">{value}</dd>
     </div>
   )
 }
 
 function Divider() {
-  return <div className="border-t border-gray-100 my-6" />
+  return <div className="border-t border-gray-100 my-8" />
 }
 
 function AnuncianteCard({
@@ -455,7 +442,7 @@ function AnuncianteCard({
   )
 
   return (
-    <div className="bg-white border border-gray-200 rounded-2xl p-5 shadow-sm">
+    <div className="bg-white ring-1 ring-black/5 rounded-3xl p-5 shadow-[0_8px_30px_-12px_rgba(0,0,0,0.15)]">
       {showPrice && (
         <div className="pb-4 mb-4 border-b border-gray-100">
           <PrecoImovel preco={imovel.preco} precoAntigo={imovel.preco_antigo} size="xl" perMes badgePosition="inline" />
@@ -482,7 +469,7 @@ function AnuncianteCard({
         href={linkWpp}
         target="_blank"
         rel="noopener noreferrer"
-        className="w-full flex items-center justify-center gap-2.5 bg-green-600 hover:bg-green-700 active:bg-green-800 text-white font-bold py-4 rounded-xl text-base transition-colors"
+        className="w-full h-12 flex items-center justify-center gap-2.5 bg-green-600 hover:bg-green-700 active:bg-green-800 text-white font-semibold rounded-full text-base transition-colors"
       >
         {WPP_ICON}
         Falar pelo WhatsApp
@@ -492,7 +479,7 @@ function AnuncianteCard({
         href={linkCompartilhar}
         target="_blank"
         rel="noopener noreferrer"
-        className="mt-2 w-full flex items-center justify-center gap-2 border border-gray-200 hover:border-green-400 hover:bg-green-50 text-gray-500 hover:text-green-700 font-medium py-2.5 rounded-xl text-sm transition-colors"
+        className="mt-2 w-full h-11 flex items-center justify-center gap-2 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium rounded-full text-sm transition-colors"
       >
         {WPP_ICON}
         Compartilhar este imóvel

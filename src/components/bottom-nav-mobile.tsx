@@ -14,6 +14,9 @@ const ITENS = [
 
 export function BottomNavMobile() {
   const pathname = usePathname()
+  // Página de um imóvel (/imoveis/bairro/slug) tem a própria barra fixa com o
+  // WhatsApp. Os dois no mesmo lugar escondiam o botão que mais importa.
+  if (/^\/imoveis\/[^/]+\/[^/]+/.test(pathname)) return null
 
   return (
     <nav
